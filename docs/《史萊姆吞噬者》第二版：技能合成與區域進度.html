@@ -1,0 +1,1013 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>史萊姆吞噬者 - 第二版：技能合成與區域進度</title>
+  <style>
+    :root {
+      --bg1: #0f172a;
+      --bg2: #111827;
+      --panel: rgba(15, 23, 42, 0.78);
+      --line: rgba(148, 163, 184, 0.4);
+      --text: #e5e7eb;
+      --green: #34d399;
+      --blue: #60a5fa;
+      --gold: #fbbf24;
+      --red: #f87171;
+      --purple: #a78bfa;
+      --danger: #ef4444;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(180deg, var(--bg1), var(--bg2));
+      color: var(--text);
+      font-family: "Segoe UI", Arial, sans-serif;
+    }
+
+    #game-wrap {
+      position: relative;
+      width: 960px;
+      height: 540px;
+      border: 2px solid rgba(148,163,184,0.35);
+      box-shadow: 0 18px 44px rgba(0,0,0,0.45);
+      background: #0b1220;
+      overflow: hidden;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: #0b1220;
+    }
+
+    #hud {
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      top: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      pointer-events: none;
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px 12px;
+      backdrop-filter: blur(4px);
+    }
+
+    #stats {
+      min-width: 230px;
+    }
+
+    #hpBarWrap {
+      width: 180px;
+      height: 18px;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid rgba(255,255,255,0.15);
+      background: rgba(255,255,255,0.08);
+      margin-top: 6px;
+    }
+
+    #hpBar {
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, #22c55e, #84cc16, #facc15, #ef4444);
+      transition: width 0.12s ease;
+    }
+
+    #skillBar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      max-width: 430px;
+      justify-content: flex-end;
+    }
+
+    .skill-slot {
+      width: 72px;
+      height: 52px;
+      border-radius: 8px;
+      background: rgba(59,130,246,0.1);
+      border: 1px solid rgba(96,165,250,0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.15;
+      padding: 4px;
+      pointer-events: none;
+    }
+
+    .skill-slot.active {
+      border-color: var(--gold);
+      background: rgba(251,191,36,0.12);
+      box-shadow: 0 0 12px rgba(251,191,36,0.30);
+    }
+
+    #lootPanel, #synthPanel {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      width: 520px;
+      background: rgba(15, 23, 42, 0.96);
+      border: 2px solid rgba(148,163,184,0.45);
+      border-radius: 12px;
+      padding: 18px 18px 12px;
+      box-shadow: 0 22px 50px rgba(0,0,0,0.5);
+      display: none;
+    }
+
+    #lootPanel h3, #synthPanel h3 {
+      margin: 0 0 12px 0;
+      font-size: 20px;
+      color: var(--gold);
+    }
+
+    .loot-list, .synth-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .loot-card, .synth-card {
+      background: rgba(30, 41, 59, 0.8);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 10px;
+      padding: 10px;
+      color: var(--text);
+      cursor: pointer;
+      text-align: left;
+      transition: 0.12s ease;
+    }
+
+    .loot-card:hover, .synth-card:hover {
+      transform: translateY(-1px);
+      border-color: var(--green);
+    }
+
+    .loot-card .name, .synth-card .name {
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .loot-card .type, .synth-card .type {
+      font-size: 11px;
+      opacity: 0.8;
+      margin-bottom: 8px;
+    }
+
+    .loot-card .desc, .synth-card .desc {
+      font-size: 11px;
+      line-height: 1.4;
+      color: #dbeafe;
+    }
+
+    .panel-actions {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 12px;
+      gap: 10px;
+    }
+
+    .action-btn {
+      flex: 1;
+      border: 1px solid rgba(148,163,184,0.35);
+      background: #111827;
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .action-btn:hover {
+      border-color: var(--green);
+    }
+
+    #message {
+      position: absolute;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid rgba(148,163,184,0.5);
+      border-radius: 999px;
+      padding: 8px 18px;
+      font-size: 13px;
+      opacity: 0;
+      transition: opacity 0.18s ease;
+      pointer-events: none;
+    }
+
+    #message.show {
+      opacity: 1;
+    }
+
+    @media (max-width: 980px) {
+      #game-wrap {
+        width: 100vw;
+        height: 100vh;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="game-wrap">
+    <canvas id="gameCanvas" width="960" height="540"></canvas>
+
+    <div id="hud">
+      <div id="stats" class="panel">
+        <div><strong>史萊姆</strong></div>
+        <div id="hpText">HP: 100 / 100</div>
+        <div id="hpBarWrap">
+          <div id="hpBar"></div>
+        </div>
+        <div style="margin-top: 8px;">區域: <span id="areaText">1</span></div>
+        <div>技能庫: <span id="skillCount">0</span> / 20</div>
+      </div>
+
+      <div id="skillBar" class="panel">
+        <div class="skill-slot active" id="slot1">1<br>斬擊</div>
+        <div class="skill-slot" id="slot2">2<br>突進</div>
+        <div class="skill-slot" id="slot3">3<br>治癒</div>
+        <div class="skill-slot" id="slot4">4<br>毒液</div>
+      </div>
+    </div>
+
+    <div id="lootPanel">
+      <h3>吞噬可得能力</h3>
+      <div id="lootList" class="loot-list"></div>
+    </div>
+
+    <div id="synthPanel">
+      <h3>技能合成</h3>
+      <div id="synthList" class="synth-grid"></div>
+      <div class="panel-actions">
+        <button class="action-btn" id="synthClearBtn">清除選擇</button>
+        <button class="action-btn" id="synthCloseBtn">關閉</button>
+      </div>
+    </div>
+
+    <div id="message">歡迎進入地下洞穴</div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const hpText = document.getElementById('hpText');
+    const hpBar = document.getElementById('hpBar');
+    const areaText = document.getElementById('areaText');
+    const skillCountEl = document.getElementById('skillCount');
+    const lootPanel = document.getElementById('lootPanel');
+    const lootList = document.getElementById('lootList');
+    const synthPanel = document.getElementById('synthPanel');
+    const synthList = document.getElementById('synthList');
+    const messageEl = document.getElementById('message');
+
+    const keys = {};
+    let lastTime = 0;
+    let currentLoot = null;
+    let selectedForSynthesis = [];
+
+    const AREA_CONFIGS = [
+      { name: '岩洞入口', enemyCount: 6, enemyTypeMix: ['crawler', 'hunter'], bg: '#0b1220' },
+      { name: '毒水深層', enemyCount: 8, enemyTypeMix: ['hunter', 'brute', 'crawler'], bg: '#111827' },
+      { name: '黏液巨穴', enemyCount: 10, enemyTypeMix: ['brute', 'hunter', 'crawler'], bg: '#0f172a' }
+    ];
+
+    const skillDefs = {
+      slash: {
+        id: 'slash', name: '斬擊', type: 'attack', damage: 20, range: 46, cooldown: 0.35, color: '#fca5a5',
+        desc: '近距離斬擊，造成中等傷害。', level: 1
+      },
+      dash: {
+        id: 'dash', name: '突進', type: 'speed', damage: 12, range: 72, cooldown: 1.1, color: '#93c5fd',
+        desc: '高速突進，撞擊敵人造成傷害。', level: 1
+      },
+      heal: {
+        id: 'heal', name: '治癒', type: 'heal', heal: 26, cooldown: 2.2, color: '#86efac',
+        desc: '恢復生命值，提升生存能力。', level: 1
+      },
+      poison: {
+        id: 'poison', name: '毒液', type: 'attack', damage: 14, range: 110, cooldown: 1.5, color: '#a78bfa',
+        desc: '噴射毒液，對敵人造成持續傷害。', level: 1
+      },
+      shell: {
+        id: 'shell', name: '殼甲', type: 'defense', defense: 2, cooldown: 0, color: '#cbd5e1',
+        desc: '被動防禦提升，降低受到的傷害。', level: 1
+      },
+      sting: {
+        id: 'sting', name: '刺針', type: 'attack', damage: 15, range: 80, cooldown: 0.8, color: '#f9a8d4',
+        desc: '短距離刺擊，打亂敵人的節奏。', level: 1
+      },
+      glide: {
+        id: 'glide', name: '滑行', type: 'speed', damage: 0, cooldown: 0.7, color: '#7dd3fc',
+        desc: '提升移動速度與行動感。', level: 1
+      },
+      attack_plus: {
+        id: 'attack_plus', name: '攻擊強化', type: 'attack', damage: 28, range: 52, cooldown: 0.3, color: '#fda4af',
+        desc: '同類型技能融合後的高階攻擊能力。', level: 2
+      },
+      speed_plus: {
+        id: 'speed_plus', name: '速度強化', type: 'speed', damage: 18, range: 80, cooldown: 0.9, color: '#7dd3fc',
+        desc: '同類型技能融合後的高階速度能力。', level: 2
+      },
+      heal_plus: {
+        id: 'heal_plus', name: '治癒強化', type: 'heal', heal: 36, cooldown: 1.8, color: '#86efac',
+        desc: '融合後的高階治癒能力。', level: 2
+      },
+      defense_plus: {
+        id: 'defense_plus', name: '防禦強化', type: 'defense', defense: 4, cooldown: 0, color: '#cbd5e1',
+        desc: '融合後的高階防禦能力。', level: 2
+      }
+    };
+
+    const player = {
+      x: canvas.width / 2,
+      y: canvas.height / 2,
+      radius: 18,
+      speed: 180,
+      maxHp: 100,
+      hp: 100,
+      facingX: 1,
+      facingY: 0,
+      attackCooldown: 0,
+      dashCooldown: 0,
+      healCooldown: 0,
+      invuln: 0,
+      activeSlot: 0,
+      equipped: ['slash', 'dash', 'heal', 'poison'],
+      skillLibrary: ['slash', 'dash', 'heal', 'poison'],
+      skillLevels: { slash: 1, dash: 1, heal: 1, poison: 1 },
+      dashTime: 0,
+      dashDirX: 1,
+      dashDirY: 0,
+      damageBonus: 0,
+      areaIndex: 0,
+      level: 1
+    };
+
+    const enemies = [];
+    const particles = [];
+
+    function clamp(v, min, max) {
+      return Math.max(min, Math.min(max, v));
+    }
+
+    function rand(min, max) {
+      return min + Math.random() * (max - min);
+    }
+
+    function setMessage(text, duration = 1.5) {
+      messageEl.textContent = text;
+      messageEl.classList.add('show');
+      clearTimeout(setMessage.timer);
+      setMessage.timer = setTimeout(() => {
+        messageEl.classList.remove('show');
+      }, duration * 1000);
+    }
+
+    function getSkillName(skillId) {
+      return skillDefs[skillId] ? skillDefs[skillId].name : skillId;
+    }
+
+    function updateSkillSlots() {
+      const slotEls = [
+        document.getElementById('slot1'),
+        document.getElementById('slot2'),
+        document.getElementById('slot3'),
+        document.getElementById('slot4')
+      ];
+
+      slotEls.forEach((el, idx) => {
+        el.classList.remove('active');
+        const skillId = player.equipped[idx];
+        if (skillId) {
+          const skill = skillDefs[skillId];
+          el.innerHTML = `${idx + 1}<br>${skill.name}`;
+          el.style.borderColor = skill.color;
+          if (idx === player.activeSlot) {
+            el.classList.add('active');
+          }
+        } else {
+          el.innerHTML = `${idx + 1}<br>空`;
+          el.style.borderColor = 'rgba(96,165,250,0.5)';
+        }
+      });
+
+      skillCountEl.textContent = player.skillLibrary.length;
+    }
+
+    function createEnemy(type = 'crawler') {
+      const templates = {
+        crawler: { radius: 18, speed: 52, hp: 30, damage: 8, color: '#fca5a5' },
+        hunter: { radius: 20, speed: 66, hp: 42, damage: 10, color: '#93c5fd' },
+        brute:  { radius: 24, speed: 46, hp: 62, damage: 14, color: '#fbbf24' }
+      };
+
+      const cfg = templates[type] || templates.crawler;
+      const angle = Math.random() * Math.PI * 2;
+      const distance = 120 + Math.random() * 220;
+
+      return {
+        x: player.x + Math.cos(angle) * distance,
+        y: player.y + Math.sin(angle) * distance,
+        radius: cfg.radius,
+        speed: cfg.speed + player.areaIndex * 4,
+        hp: cfg.hp + player.areaIndex * 8,
+        maxHp: cfg.hp + player.areaIndex * 8,
+        damage: cfg.damage + player.areaIndex * 2,
+        color: cfg.color,
+        type,
+        attackCooldown: rand(0.5, 1.2),
+        dead: false,
+        skillPool: ['slash', 'dash', 'heal', 'poison', 'shell', 'sting', 'glide']
+      };
+    }
+
+    function spawnAreaEnemies() {
+      enemies.length = 0;
+      const cfg = AREA_CONFIGS[player.areaIndex] || AREA_CONFIGS[AREA_CONFIGS.length - 1];
+      const total = cfg.enemyCount;
+      for (let i = 0; i < total; i++) {
+        const typeChoice = cfg.enemyTypeMix[Math.floor(Math.random() * cfg.enemyTypeMix.length)];
+        enemies.push(createEnemy(typeChoice));
+      }
+      areaText.textContent = String(player.areaIndex + 1);
+      setMessage(`進入 ${cfg.name}，敵人數量：${total}`);
+    }
+
+    function addSkillToLibrary(skillId) {
+      if (!skillDefs[skillId]) return false;
+
+      if (player.skillLibrary.length >= 20) {
+        setMessage('技能庫已滿，請先捨棄舊技能。');
+        return false;
+      }
+
+      if (!player.skillLibrary.includes(skillId)) {
+        player.skillLibrary.push(skillId);
+        player.skillLevels[skillId] = 1;
+      } else {
+        player.skillLevels[skillId] = (player.skillLevels[skillId] || 1) + 1;
+      }
+
+      if (player.equipped.length < 4) {
+        player.equipped.push(skillId);
+      }
+
+      updateSkillSlots();
+      return true;
+    }
+
+    function showLootPanel(skillIds) {
+      currentLoot = skillIds;
+      lootList.innerHTML = '';
+
+      for (const skillId of skillIds) {
+        const skill = skillDefs[skillId];
+        const card = document.createElement('button');
+        card.className = 'loot-card';
+        card.innerHTML = `
+          <div class="name">${skill.name}</div>
+          <div class="type">${skill.type}</div>
+          <div class="desc">${skill.desc}</div>
+        `;
+        card.addEventListener('click', () => {
+          addSkillToLibrary(skillId);
+          currentLoot = null;
+          lootPanel.style.display = 'none';
+          setMessage(`獲得技能：${skill.name}`);
+        });
+        lootList.appendChild(card);
+      }
+
+      lootPanel.style.display = 'block';
+    }
+
+    function tryAbsorb() {
+      const target = enemies.filter(enemy => enemy.dead).sort((a, b) => {
+        const da = Math.hypot(a.x - player.x, a.y - player.y);
+        const db = Math.hypot(b.x - player.x, b.y - player.y);
+        return da - db;
+      })[0];
+
+      if (!target) {
+        setMessage('附近沒有可吞噬的屍體。');
+        return;
+      }
+
+      const pool = target.skillPool || ['slash', 'dash', 'heal', 'poison'];
+      const choices = [];
+      while (choices.length < 3 && pool.length > 0) {
+        const idx = Math.floor(Math.random() * pool.length);
+        const skillId = pool.splice(idx, 1)[0];
+        if (!choices.includes(skillId)) choices.push(skillId);
+      }
+
+      showLootPanel(choices);
+    }
+
+    function groupSkillsByType() {
+      const groups = { attack: [], speed: [], defense: [], heal: [] };
+      for (const skillId of player.skillLibrary) {
+        const skill = skillDefs[skillId];
+        if (skill && groups[skill.type]) groups[skill.type].push(skillId);
+      }
+      return groups;
+    }
+
+    function buildSynthesisPanel() {
+      synthList.innerHTML = '';
+      const groups = groupSkillsByType();
+      let any = false;
+
+      for (const type of ['attack', 'speed', 'defense', 'heal']) {
+        const skills = groups[type];
+        if (!skills.length) continue;
+        any = true;
+
+        const line = document.createElement('div');
+        line.style.gridColumn = '1 / -1';
+        line.style.marginTop = '6px';
+        line.style.color = '#dbeafe';
+        line.style.fontWeight = '700';
+        line.textContent = `${type.toUpperCase()} 類型`;
+        synthList.appendChild(line);
+
+        for (const skillId of skills) {
+          const skill = skillDefs[skillId];
+          const item = document.createElement('button');
+          item.className = 'synth-card';
+          item.innerHTML = `
+            <div class="name">${skill.name}</div>
+            <div class="type">${skill.type}</div>
+            <div class="desc">${skill.desc}</div>
+          `;
+          item.onclick = () => {
+            if (selectedForSynthesis.includes(skillId)) {
+              selectedForSynthesis = selectedForSynthesis.filter(x => x !== skillId);
+              item.style.borderColor = 'rgba(148,163,184,0.35)';
+              return;
+            }
+
+            if (selectedForSynthesis.length >= 2) {
+              selectedForSynthesis = [selectedForSynthesis[1], skillId];
+            } else {
+              selectedForSynthesis.push(skillId);
+            }
+
+            if (selectedForSynthesis.length === 2) {
+              trySynthesize(selectedForSynthesis[0], selectedForSynthesis[1]);
+            }
+
+            refreshSynthesisSelection();
+          };
+
+          if (selectedForSynthesis.includes(skillId)) {
+            item.style.borderColor = '#fbbf24';
+          }
+
+          synthList.appendChild(item);
+        }
+      }
+
+      if (!any) {
+        const empty = document.createElement('div');
+        empty.style.gridColumn = '1 / -1';
+        empty.style.color = '#cbd5e1';
+        empty.textContent = '目前沒有可合成的技能。';
+        synthList.appendChild(empty);
+      }
+    }
+
+    function refreshSynthesisSelection() {
+      const cards = synthList.querySelectorAll('.synth-card');
+      cards.forEach(card => {
+        const name = card.querySelector('.name')?.textContent || '';
+        let found = false;
+        for (const sid of selectedForSynthesis) {
+          if (skillDefs[sid] && skillDefs[sid].name === name) {
+            found = true;
+            break;
+          }
+        }
+        card.style.borderColor = found ? '#fbbf24' : 'rgba(148,163,184,0.35)';
+      });
+    }
+
+    function trySynthesize(idA, idB) {
+      const a = skillDefs[idA];
+      const b = skillDefs[idB];
+
+      if (!a || !b) {
+        setMessage('合成資料錯誤。');
+        return;
+      }
+
+      if (a.type !== b.type) {
+        selectedForSynthesis = [];
+        setMessage('不同類型不能直接合成。');
+        buildSynthesisPanel();
+        return;
+      }
+
+      const mergedId = {
+        attack: 'attack_plus',
+        speed: 'speed_plus',
+        heal: 'heal_plus',
+        defense: 'defense_plus'
+      }[a.type];
+
+      if (!mergedId) {
+        selectedForSynthesis = [];
+        setMessage('此類型無法合成。');
+        buildSynthesisPanel();
+        return;
+      }
+
+      if (player.skillLibrary.includes(idA) && player.skillLibrary.includes(idB)) {
+        player.skillLibrary = player.skillLibrary.filter(item => item !== idA && item !== idB);
+        player.equipped = player.equipped.filter(item => item !== idA && item !== idB);
+
+        addSkillToLibrary(mergedId);
+        selectedForSynthesis = [];
+
+        setMessage(`合成成功：${a.name} + ${b.name} = ${getSkillName(mergedId)}`);
+        buildSynthesisPanel();
+        updateSkillSlots();
+      }
+    }
+
+    function openSynthesisPanel() {
+      buildSynthesisPanel();
+      synthPanel.style.display = 'block';
+    }
+
+    function closeSynthesisPanel() {
+      synthPanel.style.display = 'none';
+      selectedForSynthesis = [];
+    }
+
+    function useSkillBySlot(slotIndex) {
+      const skillId = player.equipped[slotIndex];
+      if (!skillId) return;
+      const skill = skillDefs[skillId];
+      if (!skill) return;
+
+      if (skill.type === 'attack') {
+        if (player.attackCooldown > 0) return;
+        player.attackCooldown = skill.cooldown;
+        performAttack(skill);
+      } else if (skill.type === 'speed') {
+        if (player.dashCooldown > 0) return;
+        player.dashCooldown = skill.cooldown;
+        performDash(skill);
+      } else if (skill.type === 'heal') {
+        if (player.healCooldown > 0) return;
+        player.healCooldown = skill.cooldown;
+        performHeal(skill);
+      } else if (skill.type === 'defense') {
+        player.hp = clamp(player.hp + 10, 0, player.maxHp);
+      }
+    }
+
+    function performAttack(skill) {
+      const dirX = player.facingX || 1;
+      const dirY = player.facingY || 0;
+      const range = skill.range || 50;
+
+      for (const enemy of enemies) {
+        if (enemy.dead) continue;
+        const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+        if (dist <= range + enemy.radius + 8) {
+          enemy.hp -= (skill.damage || 10) + player.damageBonus;
+          createParticles(enemy.x, enemy.y, skill.color, 12);
+
+          if (enemy.hp <= 0) {
+            enemy.dead = true;
+            setMessage('擊敗敵人！按 E 吞噬。');
+          }
+        }
+      }
+
+      createParticles(player.x + dirX * 18, player.y + dirY * 18, skill.color, 10);
+    }
+
+    function performDash(skill) {
+      player.dashTime = 0.18;
+      player.dashDirX = player.facingX || 1;
+      player.dashDirY = player.facingY || 0;
+      createParticles(player.x, player.y, skill.color, 12);
+
+      for (const enemy of enemies) {
+        if (enemy.dead) continue;
+        const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+        if (dist <= 70) {
+          enemy.hp -= skill.damage || 10;
+          if (enemy.hp <= 0) {
+            enemy.dead = true;
+            setMessage('突進成功，敵人倒下了。');
+          }
+        }
+      }
+    }
+
+    function performHeal(skill) {
+      player.hp = clamp(player.hp + (skill.heal || 20), 0, player.maxHp);
+      createParticles(player.x, player.y, '#86efac', 15);
+      setMessage('治癒成功！');
+    }
+
+    function createParticles(x, y, color, count = 8) {
+      for (let i = 0; i < count; i++) {
+        particles.push({
+          x, y,
+          vx: rand(-40, 40),
+          vy: rand(-40, 40),
+          life: rand(0.25, 0.8),
+          radius: rand(2, 5),
+          color
+        });
+      }
+    }
+
+    function updatePlayer(dt) {
+      let dx = 0;
+      let dy = 0;
+
+      if (keys['w'] || keys['arrowup']) dy -= 1;
+      if (keys['s'] || keys['arrowdown']) dy += 1;
+      if (keys['a'] || keys['arrowleft']) dx -= 1;
+      if (keys['d'] || keys['arrowright']) dx += 1;
+
+      if (dx || dy) {
+        const len = Math.hypot(dx, dy) || 1;
+        dx /= len;
+        dy /= len;
+
+        const speedBoost = player.dashTime > 0 ? 1.8 : 1;
+        const moveSpeed = player.speed * speedBoost;
+        player.x = clamp(player.x + dx * moveSpeed * dt, 18, canvas.width - 18);
+        player.y = clamp(player.y + dy * moveSpeed * dt, 18, canvas.height - 18);
+        player.facingX = dx;
+        player.facingY = dy;
+      }
+
+      if (player.attackCooldown > 0) player.attackCooldown -= dt;
+      if (player.dashCooldown > 0) player.dashCooldown -= dt;
+      if (player.healCooldown > 0) player.healCooldown -= dt;
+      if (player.invuln > 0) player.invuln -= dt;
+      if (player.dashTime > 0) {
+        player.dashTime -= dt;
+        player.x = clamp(player.x + player.dashDirX * 250 * dt, 18, canvas.width - 18);
+        player.y = clamp(player.y + player.dashDirY * 250 * dt, 18, canvas.height - 18);
+      }
+    }
+
+    function updateEnemies(dt) {
+      for (const enemy of enemies) {
+        if (enemy.dead) continue;
+
+        const dx = player.x - enemy.x;
+        const dy = player.y - enemy.y;
+        const dist = Math.hypot(dx, dy) || 1;
+
+        if (dist < 200) {
+          enemy.x += (dx / dist) * enemy.speed * dt;
+          enemy.y += (dy / dist) * enemy.speed * dt;
+        } else {
+          enemy.x += Math.cos((enemy.x + performance.now() * 0.001) * 0.08) * 8 * dt;
+          enemy.y += Math.sin((enemy.y + performance.now() * 0.002) * 0.09) * 8 * dt;
+        }
+
+        if (enemy.attackCooldown > 0) enemy.attackCooldown -= dt;
+
+        if (dist < enemy.radius + player.radius + 6 && enemy.attackCooldown <= 0) {
+          player.hp -= enemy.damage;
+          player.invuln = 0.5;
+          enemy.attackCooldown = 1.1;
+          createParticles(player.x, player.y, '#f87171', 10);
+          setMessage('受到攻擊！');
+        }
+      }
+
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        if (enemies[i].dead) enemies.splice(i, 1);
+      }
+    }
+
+    function updateParticles(dt) {
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.life -= dt;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+    }
+
+    function updateHud() {
+      hpText.textContent = `HP: ${Math.ceil(player.hp)} / ${player.maxHp}`;
+      hpBar.style.width = `${(player.hp / player.maxHp) * 100}%`;
+      areaText.textContent = String(player.areaIndex + 1);
+      skillCountEl.textContent = player.skillLibrary.length;
+    }
+
+    function keyboardInput() {
+      if (keys['1']) { player.activeSlot = 0; updateSkillSlots(); keys['1'] = false; }
+      if (keys['2']) { player.activeSlot = 1; updateSkillSlots(); keys['2'] = false; }
+      if (keys['3']) { player.activeSlot = 2; updateSkillSlots(); keys['3'] = false; }
+      if (keys['4']) { player.activeSlot = 3; updateSkillSlots(); keys['4'] = false; }
+
+      if (keys[' '] || keys['j']) {
+        useSkillBySlot(player.activeSlot);
+        keys[' '] = false;
+        keys['j'] = false;
+      }
+
+      if (keys['e']) {
+        tryAbsorb();
+        keys['e'] = false;
+      }
+
+      if (keys['c']) {
+        openSynthesisPanel();
+        keys['c'] = false;
+      }
+    }
+
+    function drawBackground() {
+      const cfg = AREA_CONFIGS[player.areaIndex] || AREA_CONFIGS[AREA_CONFIGS.length - 1];
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = cfg.bg;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      for (let i = 0; i < 12; i++) {
+        ctx.fillStyle = 'rgba(148,163,184,0.06)';
+        ctx.fillRect(i * 80, 0, 1, canvas.height);
+      }
+      for (let i = 0; i < 8; i++) {
+        ctx.fillStyle = 'rgba(148,163,184,0.05)';
+        ctx.fillRect(0, i * 70, canvas.width, 1);
+      }
+
+      ctx.fillStyle = 'rgba(59,130,246,0.12)';
+      ctx.fillRect(canvas.width - 90, 30, 50, 90);
+      ctx.strokeStyle = 'rgba(96,165,250,0.3)';
+      ctx.strokeRect(canvas.width - 90, 30, 50, 90);
+    }
+
+    function drawPlayer() {
+      ctx.save();
+      ctx.fillStyle = '#5eead4';
+      ctx.beginPath();
+      ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (player.facingX || player.facingY) {
+        ctx.strokeStyle = '#d1fae5';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(player.x, player.y);
+        ctx.lineTo(player.x + player.facingX * 18, player.y + player.facingY * 18);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    function drawEnemies() {
+      for (const enemy of enemies) {
+        ctx.save();
+        ctx.fillStyle = enemy.color;
+        ctx.beginPath();
+        ctx.arc(enemy.x, enemy.y, enemy.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(15,23,42,0.7)';
+        ctx.fillRect(enemy.x - 18, enemy.y - enemy.radius - 12, 36, 6);
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(enemy.x - 18, enemy.y - enemy.radius - 12, (enemy.hp / enemy.maxHp) * 36, 6);
+        ctx.restore();
+      }
+    }
+
+    function drawParticles() {
+      for (const p of particles) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life * 1.4);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    function drawTextHint() {
+      ctx.font = '16px Arial';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText('WASD 移動  空白/Ｊ 攻擊  1-4 切換技能  E 吞噬  C 合成', 18, canvas.height - 18);
+    }
+
+    function checkAreaProgress() {
+      if (enemies.length === 0) {
+        if (player.areaIndex < AREA_CONFIGS.length - 1) {
+          player.areaIndex += 1;
+          player.level += 1;
+          player.damageBonus += 2;
+          setMessage(`通過區域 ${player.areaIndex}，下一層：${AREA_CONFIGS[player.areaIndex].name}`);
+          spawnAreaEnemies();
+        } else {
+          setMessage('已通過最後一層洞穴，現在可重新挑戰進階流程。');
+          player.areaIndex = 0;
+          player.level = 1;
+          player.damageBonus = 0;
+          spawnAreaEnemies();
+        }
+      }
+    }
+
+    function update(dt) {
+      keyboardInput();
+      updatePlayer(dt);
+      updateEnemies(dt);
+      updateParticles(dt);
+      updateHud();
+
+      if (player.hp <= 0) {
+        player.hp = player.maxHp;
+        player.x = canvas.width / 2;
+        player.y = canvas.height / 2;
+        setMessage('史萊姆重生，回到洞穴入口。');
+      }
+
+      checkAreaProgress();
+    }
+
+    function gameLoop(timestamp) {
+      const dt = Math.min((timestamp - lastTime) / 1000 || 0.016, 0.033);
+      lastTime = timestamp;
+
+      update(dt);
+      drawBackground();
+      drawParticles();
+      drawEnemies();
+      drawPlayer();
+      drawTextHint();
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    function handleKeyDown(event) {
+      const key = event.key.toLowerCase();
+      keys[key] = true;
+      if ([' ', 'j', '1', '2', '3', '4', 'e', 'c'].includes(event.key) || [' ', 'J', 'E', 'C'].includes(event.key)) {
+        event.preventDefault();
+      }
+    }
+
+    function handleKeyUp(event) {
+      const key = event.key.toLowerCase();
+      keys[key] = false;
+    }
+
+    document.getElementById('synthCloseBtn').addEventListener('click', closeSynthesisPanel);
+    document.getElementById('synthClearBtn').addEventListener('click', () => {
+      selectedForSynthesis = [];
+      buildSynthesisPanel();
+    });
+
+    function init() {
+      updateSkillSlots();
+      spawnAreaEnemies();
+      setMessage('歡迎進入地下洞穴，按 C 合成技能');
+      window.addEventListener('keydown', handleKeyDown);
+      window.addEventListener('keyup', handleKeyUp);
+      requestAnimationFrame(gameLoop);
+    }
+
+    init();
+  </script>
+</body>
+</html>

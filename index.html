@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>史萊姆吞噬者 — 模組版</title>
+  <link rel="stylesheet" href="src/styles.css" />
+</head>
+<body>
+  <div id="startMenuContainer"></div>
+  <div id="game-wrap" style="display:none">
+    <canvas id="gameCanvas" width="960" height="540"></canvas>
+
+    <div id="hud">
+      <div id="stats" class="panel">
+        <div><strong>史萊姆</strong> <span id="colorIndicator" style="display:inline-block;width:16px;height:16px;border-radius:50%;border:1px solid #fff;background:#5eead4;margin-left:4px;vertical-align:middle"></span></div>
+        <div id="hpText">HP: 100 / 100</div>
+        <div id="hpBarWrap"><div id="hpBar"></div></div>
+        <div style="margin-top:8px">區域: <span id="areaText">1</span></div>
+        <div>技能庫: <span id="skillCount">0</span> / 20</div>
+        <div>金幣: <span id="goldText">0</span></div>
+      </div>
+
+      <div id="skillBar" class="panel">
+        <div class="skill-slot" id="slot1">1<br>—</div>
+        <div class="skill-slot" id="slot2">2<br>—</div>
+        <div class="skill-slot" id="slot3">3<br>—</div>
+        <div class="skill-slot" id="slot4">4<br>—</div>
+      </div>
+
+      <div id="mapPanel" class="panel">
+        <h4 style="margin:0 0 4px 0;font-size:12px">小地圖</h4>
+        <canvas id="miniMap" width="160" height="120"></canvas>
+      </div>
+    </div>
+
+    <div id="lootPanel" class="panel hidden"><h3>吞噬</h3><div id="lootList"></div></div>
+    <div id="synthPanel" class="panel hidden"><h3>合成</h3><div id="synthList"></div></div>
+    <div id="inventoryPanel" class="panel hidden"><h3>背包</h3><div id="inventoryList"></div></div>
+    <div id="savePanel" class="panel hidden"><h3>存檔</h3><div><button id="saveBtn">儲存</button><button id="loadBtn">讀取</button></div></div>
+
+    <div id="message" class="panel msg">歡迎</div>
+  </div>
+
+  <script type="module" src="src/game.js"></script>
+</body>
+</html>
