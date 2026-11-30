@@ -1,5 +1,5 @@
 import { activeRoom } from './map.js'
-import { maxHp, maxMana, xpNeeded } from './player.js'
+import { maxHp, maxMana, previewPotion, xpNeeded } from './player.js'
 import { canCraft, ELEMENTS, PASSIVE_PRICE, PASSIVES, POTIONS, SPELLS, STATS } from './skills.js'
 import { ACTION_NAMES } from './storage.js'
 
@@ -40,6 +40,7 @@ export function renderResults(run, progress, message) {
   setText('result-room', run.result === 'victory' ? '已清除五間房的十場戰鬥。' : `倒在${activeRoom(run).name}的第 ${run.wave} 場戰鬥。`)
   setText('result-completed', `${run.completed} / 10`)
   setText('result-best', `${progress.best} / 10`)
+  setText('result-gold', `${progress.gold} 金幣`)
   setText('result-status', message)
   byId('return-menu').focus()
 }
@@ -52,9 +53,9 @@ function meter(id, value, max) {
 }
 
 function waveStatus(run) {
-  if (run.safe) return '走近晶芽拾取素材 · 淺藍門返回'
+  if (run.safe) return '走近晶芽拾取素材 · 左側淺藍門返回'
   if (run.phase === 'intermission') return `第二波將在 ${run.delay.toFixed(1)} 秒後開始`
-  if (run.phase === 'cleared') return run.grove.visited ? '走入紫色黑洞前往下一房' : '紫色黑洞前往下一房 · 綠門採集'
+  if (run.phase === 'cleared') return run.grove.visited ? '走入右側紫門前往下一房' : '右側紫門前往下一房 · 左下綠門採集'
   return `剩餘敵人 ${run.enemies.length}`
 }
 
@@ -63,7 +64,8 @@ export function renderHud(run, progress, message, notice) {
   setText('room-count', `房間 ${run.roomIndex + 1} / 5`)
   setText('room-name', activeRoom(run).name)
   setText('wave', `第 ${run.wave} / 10 場`)
-  setText('wave-status', waveStatus(run))
+  const firstBattle = run.wave === 1 && run.time < 7 && run.phase === 'combat'
+  setText('wave-status', firstBattle ? `${waveStatus(run)} · 點地移動，按 ${labelKey(progress.keys.spell1)} 或點法術施放` : waveStatus(run))
   byId('egg-status').hidden = !run.egg || run.safe || run.phase === 'cleared'
   if (run.egg) setText('egg-status', run.egg.hits < 100 ? `守護蛋 ${100 - run.egg.hits} / 100` : '蛋已破裂')
   meter('hp', p.hp, maxHp(p))
@@ -78,8 +80,9 @@ export function renderHud(run, progress, message, notice) {
   byId('notice').hidden = !notice
   setText('notice', notice ?? '')
   for (const button of byId('play').querySelectorAll('nav [data-panel]')) {
-    const key = labelKey(progress.keys[button.dataset.panel])
     const label = button.querySelector('kbd')
+    if (!label) continue
+    const key = labelKey(progress.keys[button.dataset.panel])
     if (label.textContent !== key) label.textContent = key
   }
   for (const [i, slot] of [...byId('slots').children].entries()) {
@@ -106,7 +109,37 @@ const selected = value => value ? ' selected' : ''
 const row = (left, right) => `<div class="panel-row"><div>${left}</div>${right}</div>`
 const group = (title, rows) => `<h3 class="panel-heading">${title}</h3><div class="panel-list">${rows.join('')}</div>`
 
-function panelBody(panel, snapshot, run, waiting) {
+const amount = value => Number(value.toFixed(2))
+const coin = '<span class="pixel-icon coin" aria-hidden="true"></span>'
+
+function shopItems(category, progress, player) {
+  let items
+  if (category === 'materials') {
+    const materialIcons = { metal: 'blade', water: 'water', fire: 'fireball', wood: 'thorn', earth: 'stone' }
+    items = Object.entries(ELEMENTS).map(([id, def]) => row(
+      `${icon(materialIcons[id])} <strong>${def.name}素材</strong><small>持有 ${progress.materials[id]} 份 · 每份 1 金幣</small>`,
+      `<button data-sell="${id}" aria-label="出售 1 份${def.name}"${disabled(!progress.materials[id])}>出售 +1</button>`))
+  } else if (category === 'passives') {
+    items = Object.entries(PASSIVES).map(([id, def]) => {
+      const owned = progress.passives.includes(id)
+      return row(`<span class="pixel-icon rune" aria-hidden="true"></span> <strong>${def.name}</strong><small>${def.detail}</small>`,
+        `<div class="shop-action"><button data-buy="${id}" aria-label="購買${def.name}"${disabled(owned || progress.gold < PASSIVE_PRICE)}>${owned ? '已解鎖' : '解鎖'}</button><small>${PASSIVE_PRICE} 金幣</small></div>`)
+    })
+  } else {
+    items = ['hp', 'mana'].flatMap(resource => POTIONS.map(([fraction], tier) => {
+      const name = resource === 'hp' ? '生命' : '魔力'
+      const { max, after, shieldAfter, full, affordable, price } = previewPotion(progress, player, resource, tier)
+      const preview = (label, before, end) => `<small>${label} ${amount(before)}／${max} → ${amount(end)}／${max} · 回復 ${amount(end - before)}</small>`
+      const shield = resource === 'hp' && player.decoy ? preview('替身護盾', player.shield, shieldAfter) : ''
+      const reason = [full && '恢復已滿', !affordable && '金幣不足'].filter(Boolean).join(' · ')
+      return row(`<span class="potion ${resource}" aria-hidden="true"></span> <strong>${name}藥水 ${fraction * 100}%</strong>${preview(name, player[resource], after)}${shield}`,
+        `<div class="shop-action"><button data-resource="${resource}" data-tier="${tier}" aria-label="購買 ${fraction * 100}% ${name}恢復品，${price} 金幣"${disabled(full || !affordable)}>${coin} ${price} 金幣</button><small>${reason}</small></div>`)
+    }))
+  }
+  return `<div class="panel-list">${items.join('')}</div>`
+}
+
+function panelBody(panel, snapshot, run, category, waiting) {
   const p = run.player
   const { progress, savedAt } = snapshot
 
@@ -137,22 +170,7 @@ function panelBody(panel, snapshot, run, waiting) {
     })
     return `<p class="panel-copy">素材　${materials}</p><div class="panel-list">${recipes.join('')}</div>`
   }
-  if (panel === 'shop') {
-    const sell = Object.entries(ELEMENTS).map(([id, def]) => row(`${def.name} × ${progress.materials[id]}`,
-      `<button data-sell="${id}" aria-label="出售 1 份${def.name}"${disabled(!progress.materials[id])}>出售 +1</button>`))
-    const potions = ['hp', 'mana'].map(resource => {
-      const name = resource === 'hp' ? '生命' : '魔力'
-      const buttons = POTIONS.map(([fraction, price], tier) => `<button data-resource="${resource}" data-tier="${tier}"
-        aria-label="購買 ${fraction * 100}% ${name}恢復品，${price} 金幣"${disabled(progress.gold < price)}>${fraction * 100}% / ${price}</button>`)
-      return row(name, `<div class="panel-actions">${buttons.join('')}</div>`)
-    })
-    const passives = Object.entries(PASSIVES).map(([id, def]) => row(`<strong>${def.name}</strong><small>${def.detail}</small>`,
-      `<button data-buy="${id}" aria-label="購買${def.name}"${disabled(progress.passives.includes(id) || progress.gold < PASSIVE_PRICE)}>${progress.passives.includes(id) ? '已解鎖' : PASSIVE_PRICE}</button>`))
-    return `<p class="panel-copy">持有 ${progress.gold} 金幣</p>`
-      + group('即時恢復品（回復比例 / 金幣）', potions)
-      + group('素材交易（每份 1 金幣）', sell)
-      + group('永久被動術式（每項 1000 金幣）', passives)
-  }
+  if (panel === 'shop') return shopItems(category, progress, p)
   if (panel === 'keys') {
     const rows = Object.entries(ACTION_NAMES).map(([id, name]) => row(name,
       `<button data-bind="${id}" aria-label="設定${name}鍵，目前 ${labelKey(progress.keys[id])}">${waiting === id ? '按下新鍵' : labelKey(progress.keys[id])}</button>`))
@@ -165,21 +183,32 @@ function panelBody(panel, snapshot, run, waiting) {
     <button data-command="menu">儲存並返回主選單</button>`
 }
 
-export function renderPanel(panel, snapshot, run, waiting, message) {
+export function renderPanel(panel, snapshot, run, category, waiting, message) {
   setText('panel-title', PANEL_TITLES[panel])
   for (const button of byId('panel-nav').querySelectorAll('button')) {
     if (button.dataset.panel === panel) button.setAttribute('aria-current', 'page')
     else button.removeAttribute('aria-current')
   }
   const content = byId('panel-content')
+  byId('shop-header').hidden = panel !== 'shop'
+  if (panel === 'shop') {
+    const p = run.player
+    const shield = p.decoy ? ` · 替身護盾 ${amount(p.shield)}／${maxHp(p)}` : ''
+    setText('shop-balance', `生命 ${amount(p.hp)}／${maxHp(p)} · 魔力 ${amount(p.mana)}／${maxMana(p)}${shield} · 持有 ${snapshot.progress.gold} 金幣`)
+    for (const button of byId('shop-header').querySelectorAll('[data-category]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.category === category))
+    }
+  }
+  const scrollTop = content.scrollTop
   const focused = document.activeElement
   const previous = content.contains(focused) ? [...content.querySelectorAll('button, select')].indexOf(focused) : -1
-  content.innerHTML = panelBody(panel, snapshot, run, waiting)
+  content.innerHTML = panelBody(panel, snapshot, run, category, waiting)
   if (previous !== -1 && byId('management').open) {
     const restored = content.querySelectorAll('button, select')[previous]
     if (restored && !restored.disabled) restored.focus({ preventScroll: true })
     else byId('panel-nav').querySelector('[aria-current]').focus({ preventScroll: true })
   }
+  content.scrollTop = scrollTop
   setText('panel-status', message)
 }
 

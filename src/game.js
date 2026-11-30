@@ -25,6 +25,7 @@ let snapshot = readSave(storage)
 let run = null
 let view = 'menu'
 let panel = 'pause'
+let shopCategory = 'recovery'
 let waitingForKey = null
 let lifecycle = 0
 let starting = false
@@ -42,12 +43,6 @@ function clearInput() {
   queued.clear()
   input.destination = null
   clock.reset()
-}
-
-function resize() {
-  const available = Math.min(byId('play').parentElement.clientWidth - (innerWidth <= 780 ? 24 : 40), 3 * WIDTH + 2)
-  const scale = Math.floor(Math.min((available - 2) / WIDTH, (innerHeight - 166) / HEIGHT))
-  byId('play').style.setProperty('--field-width', `${scale >= 1 ? WIDTH * scale + 2 : Math.min(available, WIDTH + 2)}px`)
 }
 
 function save(adventure = run) {
@@ -90,7 +85,6 @@ function start(adventure, resumePaused = false) {
   renderer.reset()
   markHistory(true)
   showScreen(view)
-  resize()
   renderHud(run, snapshot.progress, saveMessage, '')
   renderer.draw(run)
   canvas.focus({ preventScroll: true })
@@ -206,13 +200,15 @@ function frame(timestamp) {
 }
 
 function updatePanel() {
-  renderPanel(panel, snapshot, run, waitingForKey, [panelMessage, saveMessage].filter(Boolean).join(' '))
+  renderPanel(panel, snapshot, run, shopCategory, waitingForKey, [panelMessage, saveMessage].filter(Boolean).join(' '))
 }
 
 function openPanel(id, message = '') {
   if (view !== 'play' || returningFromHistory) return
   clearInput()
   panel = id
+  shopCategory = 'recovery'
+  byId('panel-content').scrollTop = 0
   panelMessage = message
   waitingForKey = null
   updatePanel()
@@ -279,7 +275,6 @@ window.addEventListener('keydown', event => {
 })
 window.addEventListener('keyup', event => held.delete(event.code))
 window.addEventListener('blur', clearInput)
-window.addEventListener('resize', resize)
 window.addEventListener('storage', event => {
   if (event.key === SAVE_KEY || event.key === null) refreshMenu()
 })
@@ -308,6 +303,12 @@ function handlePanelAction(button) {
   const p = run.player
   const { progress } = snapshot
   panelMessage = ''
+  if (button.dataset.category) {
+    shopCategory = button.dataset.category
+    byId('panel-content').scrollTop = 0
+    updatePanel()
+    return
+  }
   if (command === 'menu') {
     save()
     leaveForMenu(saveMessage)
@@ -327,7 +328,11 @@ function handlePanelAction(button) {
       || (resource && buyPotion(progress, p, resource, Number(tier)))
     if (!changed) return
     save()
-    panelMessage = stat ? '已分配能力點。' : recipe ? '合成成功。' : sell ? '已出售 1 份素材。' : '購買成功。'
+    panelMessage = stat ? '已分配能力點。' : sell ? '已出售 1 份素材。' : '購買成功。'
+    if (recipe) {
+      const slot = p.slots.indexOf(recipe)
+      panelMessage = slot < 0 ? '合成成功，請到配裝頁選擇法術欄位。' : `合成成功，已配裝在第 ${slot + 1} 格。`
+    }
   }
   updatePanel()
 }

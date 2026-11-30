@@ -66,6 +66,7 @@
         <div class="side-hud">
           <div class="coins"><span class="pixel-icon coin" aria-hidden="true"></span> <span id="gold"></span></div>
           <nav aria-label="管理面板">
+            <button data-panel="shop">商店</button>
             <button data-panel="equipment">配裝 <kbd>I</kbd></button>
             <button data-panel="craft">合成 <kbd>C</kbd></button>
             <button data-panel="save">存檔 <kbd>M</kbd></button>
@@ -83,6 +84,7 @@
         <dl class="result-totals">
           <div><dt>本局完成</dt><dd id="result-completed"></dd></div>
           <div><dt>最高完成</dt><dd id="result-best"></dd></div>
+          <div><dt>保留金幣</dt><dd id="result-gold"></dd></div>
         </dl>
         <button id="return-menu" class="primary">返回主選單 <span aria-hidden="true">›</span></button>
         <p id="result-status" class="save-status" role="status"></p>
@@ -103,6 +105,14 @@
       <button data-panel="keys">按鍵</button>
       <button data-panel="save">存檔</button>
     </nav>
+    <div id="shop-header" hidden>
+      <p id="shop-balance"></p>
+      <nav class="shop-categories" aria-label="商店分類">
+        <button data-category="recovery">恢復品</button>
+        <button data-category="passives">被動術式</button>
+        <button data-category="materials">素材交易</button>
+      </nav>
+    </div>
     <div id="panel-content"></div>
     <p id="panel-status" class="save-status" role="status"></p>
   </dialog>

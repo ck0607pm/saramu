@@ -80,7 +80,7 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
       await see(page, '#dungeon')
       assert.equal(await page.locator('#dungeon').evaluate(canvas => canvas.getContext('2d').imageSmoothingEnabled), false)
       const bounds = await page.locator('#dungeon').boundingBox()
-      assert.equal(bounds.width, 960)
+      assert.ok(bounds.width > 960)
       await page.mouse.click(bounds.x + bounds.width * 87 / 480, bounds.y + bounds.height * 136 / 270)
       await page.waitForFunction(() => document.activeElement.id === 'dungeon')
       await page.keyboard.press('1')
@@ -273,7 +273,6 @@ test('Chromium can clear all ten waves through the browser controls', { timeout:
       const { pilot } = await import('/tests/pilot.js')
       const canvas = document.querySelector('#dungeon')
       const dialog = document.querySelector('#management')
-      const rect = canvas.getBoundingClientRect()
       let previousDirection = []
       const key = (code, type = 'keydown') => canvas.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true, cancelable: true }))
       const releaseMovement = () => {
@@ -314,6 +313,7 @@ test('Chromium can clear all ten waves through the browser controls', { timeout:
         for (const code of direction) if (!previousDirection.includes(code)) key(code)
         previousDirection = direction
         if (action.destination) {
+          const rect = canvas.getBoundingClientRect()
           canvas.dispatchEvent(new PointerEvent('pointerdown', {
             bubbles: true, clientX: rect.x + (action.destination.x / 480) * rect.width,
             clientY: rect.y + (action.destination.y / 270) * rect.height,
@@ -338,12 +338,94 @@ test('Chromium can clear all ten waves through the browser controls', { timeout:
   }
 })
 
+test('resized battlefield maps screen clicks to the same walkable destination', async () => {
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage()
+    await page.goto(url)
+    for (const [width, height] of [[1920, 1080], [1280, 720], [1280, 680], [390, 844], [667, 375]]) {
+      await putSave(page, fixture(1))
+      await click(page, 'continue-game')
+      await page.setViewportSize({ width, height })
+      const field = await page.locator('#dungeon').boundingBox()
+      const available = await page.locator('#viewport').boundingBox()
+      assert.ok(Math.abs(field.width - Math.min(width, available.height * 16 / 9)) < 1)
+      await page.mouse.click(field.x + field.width * 87 / 480, field.y + field.height * 136 / 270)
+      await page.waitForTimeout(400)
+      await page.keyboard.press('m')
+      await page.locator('[data-command="menu"]').click()
+      const { adventure } = await saved(page)
+      assert.ok(Math.abs(adventure.player.x - 87) < 1 && Math.abs(adventure.player.y - 136) < 1)
+    }
+  } finally {
+    await browser.close()
+  }
+})
+
+test('shop previews, consecutive purchases and keyboard categories survive scrolling', async () => {
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ viewport: { width: 667, height: 375 } })
+    await page.goto(url)
+    const snapshot = fixture(1)
+    Object.assign(snapshot.adventure.player, { hp: 65, shield: 10, decoy: true, mana: 5 })
+    snapshot.progress.materials.earth = 3
+    snapshot.progress.gold = 35
+    await putSave(page, snapshot)
+    await click(page, 'continue-game')
+    const shop = page.locator('#play [data-panel="shop"]')
+    await shop.click()
+    if (process.env.CAPTURE_SCREENSHOTS) {
+      await mkdir('test-results/667x375-1x', { recursive: true })
+      await page.screenshot({ path: 'test-results/667x375-1x/shop.png' })
+    }
+    const potion = page.locator('[data-resource="hp"][data-tier="0"]')
+    const row = potion.locator('xpath=ancestor::div[@class="panel-row"]')
+    assert.match(await row.innerText(), /65／100 → 95／100 · 回復 30/)
+    assert.match(await row.innerText(), /10／100 → 40／100/)
+    await potion.click()
+    assert.match(await row.innerText(), /95／100 → 100／100 · 回復 5/)
+    await potion.click()
+    assert.match(await row.innerText(), /70／100 → 100／100/)
+    await potion.click()
+    assert.equal(await potion.isDisabled(), true)
+    assert.match(await row.innerText(), /恢復已滿 · 金幣不足/)
+    const result = await saved(page)
+    assert.equal(result.adventure.player.hp, 100)
+    assert.equal(result.adventure.player.shield, 100)
+    assert.equal(result.progress.gold, 5)
+    const category = page.locator('[data-category="materials"]')
+    await category.focus()
+    await page.keyboard.press('Enter')
+    assert.equal(await category.getAttribute('aria-pressed'), 'true')
+    const sell = page.locator('[data-sell="earth"]')
+    await sell.scrollIntoViewIfNeeded()
+    const position = await page.locator('#panel-content').evaluate(el => el.scrollTop)
+    assert.ok(position > 0)
+    await sell.click()
+    assert.equal(await page.locator('#panel-content').evaluate(el => el.scrollTop), position)
+    assert.equal(await category.getAttribute('aria-pressed'), 'true')
+    await textIs(page, '#shop-balance', '持有 6 金幣')
+    await page.locator('[data-category="passives"]').click()
+    const content = page.locator('#panel-content')
+    await content.evaluate(el => { el.scrollTop = el.scrollHeight })
+    assert.ok(await content.evaluate(el => el.scrollTop > 0))
+    await click(page, 'resume')
+    await shop.click()
+    assert.equal(await page.locator('[data-category="recovery"]').getAttribute('aria-pressed'), 'true')
+    await page.keyboard.press('Escape')
+    await hide(page, '#management[open]')
+  } finally {
+    await browser.close()
+  }
+})
+
 test('capture menu, first battle, tower, pause and dense wave ten at desktop scales', {
   skip: !process.env.CAPTURE_SCREENSHOTS, timeout: 45_000,
 }, async () => {
   const browser = await chromium.launch()
   try {
-    for (const [width, height, dpr] of [[1280, 720, 1], [1920, 1080, 1], [1280, 720, 2], [390, 844, 1]]) {
+    for (const [width, height, dpr] of [[1280, 720, 1], [1920, 1080, 1], [1280, 720, 2], [390, 844, 1], [1280, 680, 1], [667, 375, 1]]) {
       const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: dpr })
       const page = await context.newPage()
       await page.goto(url)
@@ -373,11 +455,12 @@ test('capture menu, first battle, tower, pause and dense wave ten at desktop sca
         await putSave(page, snapshot)
         await click(page, 'continue-game')
         await see(page, '#dungeon')
-        if (width >= 1280) {
-          const field = await page.locator('#dungeon').boundingBox()
-          assert.equal(field.width, width === 1920 ? 1440 : 960)
-          assert.equal(field.height, width === 1920 ? 810 : 540)
-        }
+        const field = await page.locator('#dungeon').boundingBox()
+        const available = await page.locator('#viewport').boundingBox()
+        assert.ok(Math.abs(field.width - Math.min(width, available.height * 16 / 9)) < 1)
+        assert.ok(Math.abs(field.height - field.width * 9 / 16) < 1)
+        assert.ok(field.y >= available.y - 1 && field.y + field.height <= available.y + available.height + 1)
+        assert.deepEqual(await page.locator('#play').boundingBox(), { x: 0, y: 0, width, height })
         if (wave === 10) await page.waitForTimeout(220)
         const hud = await page.locator('.play-hud').boundingBox()
         assert.ok(hud.y + hud.height <= height, `${width}×${height} at ${dpr}×, ${name}: HUD ends at ${hud.y + hud.height}`)

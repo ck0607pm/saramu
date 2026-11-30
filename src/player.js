@@ -65,12 +65,23 @@ export function heal(player, amount) {
   if (player.decoy) player.shield = Math.min(maxHp(player), player.shield + amount)
 }
 
-export function buyPotion(progress, player, resource, tier) {
+export function previewPotion(progress, player, resource, tier) {
   const potion = POTIONS[tier]
-  if (!potion || !['hp', 'mana'].includes(resource) || progress.gold < potion[1]) return false
+  if (!potion || !['hp', 'mana'].includes(resource)) return null
   const [fraction, price] = potion
-  progress.gold -= price
-  if (resource === 'hp') heal(player, maxHp(player) * fraction)
-  else player.mana = Math.min(maxMana(player), player.mana + maxMana(player) * fraction)
+  const max = resource === 'hp' ? maxHp(player) : maxMana(player)
+  const after = Math.min(max, player[resource] + max * fraction)
+  const restoresShield = resource === 'hp' && player.decoy
+  const shieldAfter = restoresShield ? Math.min(max, player.shield + max * fraction) : player.shield
+  const full = after === player[resource] && shieldAfter === player.shield
+  return { max, after, shieldAfter, price, full, affordable: progress.gold >= price }
+}
+
+export function buyPotion(progress, player, resource, tier) {
+  const preview = previewPotion(progress, player, resource, tier)
+  if (!preview || preview.full || !preview.affordable) return false
+  player[resource] = preview.after
+  player.shield = preview.shieldAfter
+  progress.gold -= preview.price
   return true
 }

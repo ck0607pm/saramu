@@ -4,7 +4,7 @@ import { aim, cast, updateProjectiles } from '../src/combat.js'
 import { ENEMY_TYPES, updateEnemies } from '../src/enemies.js'
 import { fixedClock, INTERMISSION, newAdventure, stepAdventure, STEP } from '../src/gameState.js'
 import { activeRoom, EGG, EXIT, GATHER_GATE, NORMAL_ROOMS, RETURN_GATE, ROOMS, wallImpact } from '../src/map.js'
-import { allocatePoint, buyPotion, createPlayer, damagePlayer, grantDecoy, heal, maxHp, maxMana } from '../src/player.js'
+import { allocatePoint, buyPotion, createPlayer, damagePlayer, grantDecoy, heal, maxHp, maxMana, previewPotion } from '../src/player.js'
 import { addMaterial, buyPassive, craft, sellMaterial } from '../src/skills.js'
 import { createProgress, LEGACY_KEY, readSave, SAVE_KEY, writeSave } from '../src/storage.js'
 import { pilot, seededRandom } from './pilot.js'
@@ -254,12 +254,35 @@ test('recipe deduction, repeated healing, limited materials, spending, and progr
   assert.equal(progress.materials.metal, 998)
   progress.gold = 1200
   assert.equal(buyPassive(progress, 'bounce'), true)
+  assert.equal(buyPotion(progress, p, 'hp', 1), false)
+  p.hp = 65
   assert.equal(buyPotion(progress, p, 'hp', 1), true)
+  assert.equal(p.hp, 100)
   const next = newAdventure(random)
   assert.deepEqual(next.player.spells, { bolt: 1 })
   assert.deepEqual(next.player.passives, [null, null, null])
   assert.deepEqual(progress.passives, ['bounce'])
   assert.equal(progress.gold, 150)
+})
+
+test('mana potion previews respect caps and funds and leave a player without a decoy unshielded', () => {
+  const progress = createProgress()
+  const player = createPlayer()
+  player.mana = 52.25
+  const preview = previewPotion(progress, player, 'mana', 0)
+  assert.equal(preview.after - player.mana, 7.75)
+  assert.equal(preview.affordable, false)
+  assert.equal(buyPotion(progress, player, 'mana', 0), false)
+  assert.equal(player.mana, 52.25)
+  progress.gold = 20
+  assert.ok(buyPotion(progress, player, 'mana', 0))
+  assert.equal(player.mana, preview.after)
+  assert.equal(buyPotion(progress, player, 'mana', 0), false)
+  player.hp = 65
+  assert.ok(buyPotion(progress, player, 'hp', 0))
+  assert.equal(player.hp, 95)
+  assert.equal(player.shield, 0)
+  assert.equal(progress.gold, 0)
 })
 
 test('versioned snapshot round-trips active projectiles and a legacy save imports coins only', () => {

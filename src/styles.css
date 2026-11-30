@@ -27,7 +27,7 @@ body {
   background: radial-gradient(ellipse at 58% 8%, #302239, #1a1523 53%, #13101a 88%);
 }
 main { min-height: 100dvh; display: grid; place-items: center; padding: 24px 20px; }
-main:has(.play:not([hidden])) { padding-block: 10px; }
+main:has(.play:not([hidden])) { padding: 0; }
 h1, h2, h3, p, figure, dl, dd { margin: 0; }
 p { line-height: 1.65; }
 button, select { font: inherit; }
@@ -80,7 +80,7 @@ kbd { display: inline-block; font: 500 .74rem/1.25 var(--number); color: var(--m
   padding: 7px;
   background: #1a1522;
 }
-.menu-frame::before, .menu-frame::after, .viewport::before, .viewport::after {
+.menu-frame::before, .menu-frame::after {
   content: "";
   position: absolute;
   z-index: 1;
@@ -88,8 +88,8 @@ kbd { display: inline-block; font: 500 .74rem/1.25 var(--number); color: var(--m
   width: 9px;
   height: 9px;
 }
-.menu-frame::before, .viewport::before { top: -1px; left: -1px; border-top: 2px solid var(--gold); border-left: 2px solid var(--gold); }
-.menu-frame::after, .viewport::after { bottom: -1px; right: -1px; border-bottom: 2px solid var(--gold); border-right: 2px solid var(--gold); }
+.menu-frame::before { top: -1px; left: -1px; border-top: 2px solid var(--gold); border-left: 2px solid var(--gold); }
+.menu-frame::after { bottom: -1px; right: -1px; border-bottom: 2px solid var(--gold); border-right: 2px solid var(--gold); }
 .menu-copy {
   align-self: center;
   padding: clamp(22px, 4vw, 61px);
@@ -125,9 +125,19 @@ kbd { display: inline-block; font: 500 .74rem/1.25 var(--number); color: var(--m
 .save-status:empty { display: none; }
 #menu-status:not(:empty) { margin: 0 0 .9rem; }
 
-.play { width: min(100%, 1442px); }
-.play-header, .play-hud, #save-status { width: var(--field-width, 960px); max-width: 100%; margin-inline: auto; }
-.play-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 0 0 9px; }
+.play {
+  width: 100%;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  background: linear-gradient(#14111c88, #14111c88), var(--room-texture, none) center / 64px repeat, #211c2a;
+  image-rendering: pixelated;
+}
+.play-header, .play-hud, #save-status {
+  padding: 9px clamp(10px, 2vw, 34px);
+  background: #171320df;
+}
+.play-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .location { display: flex; align-items: center; gap: 9px; min-width: min(120px, 25%); }
 .label { font-size: .74rem; color: var(--muted); }
 .location h2 { font-size: 1.25rem; line-height: 1.2; }
@@ -136,13 +146,11 @@ kbd { display: inline-block; font: 500 .74rem/1.25 var(--number); color: var(--m
 #egg-status { color: #ffd59c; }
 .viewport {
   position: relative;
-  width: var(--field-width, 960px);
-  max-width: 100%;
-  margin-inline: auto;
-  border: 1px solid #775b71;
-  background: #191423;
+  container-type: size;
+  display: grid;
+  place-items: center;
 }
-canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; image-rendering: pixelated; cursor: crosshair; touch-action: manipulation; }
+canvas { display: block; width: min(100cqw, calc(100cqh * 16 / 9)); height: auto; aspect-ratio: 16 / 9; image-rendering: pixelated; cursor: crosshair; touch-action: manipulation; }
 #notice {
   position: absolute;
   inset: 11px auto auto 50%;
@@ -187,7 +195,7 @@ meter::-moz-meter-bar { background: var(--meter); }
 .coins { display: flex; align-items: center; gap: 8px; color: var(--gold); font: 700 .92rem var(--number); }
 .side-hud nav { display: flex; gap: 4px; flex-wrap: wrap; justify-content: end; }
 .side-hud button { min-height: 32px; padding: 4px 6px; font-size: .75rem; }
-#save-status { margin-top: 7px; }
+
 
 dialog {
   max-width: calc(100% - 28px);
@@ -225,7 +233,7 @@ dialog::backdrop { background: #100b18bb; overflow: hidden; overscroll-behavior:
 .result-body { width: min(100%, 360px); margin-inline: auto; }
 .result-body h2 { font-size: clamp(1.8rem, 4.5vw, 2.65rem); margin: .3rem 0 .4rem; }
 #result-room { color: var(--muted); }
-.result-totals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 1.4rem 0; }
+.result-totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 1.4rem 0; }
 .result-totals div { border-block: 1px solid var(--faint-edge); padding: .75rem 0; }
 .result-totals dt { font-size: .84rem; color: var(--muted); }
 .result-totals dd { color: var(--gold); font: 700 1.45rem/1.6 var(--number); }
@@ -251,4 +259,47 @@ dialog::backdrop { background: #100b18bb; overflow: hidden; overscroll-behavior:
   .room-icon { display: none; }
   .play-hud { grid-template-columns: 1fr; gap: 8px; }
   .spells { grid-template-columns: repeat(4, 1fr); }
+}
+
+#management[open]:has(#shop-header:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  height: min(700px, calc(100dvh - 20px));
+  overflow: clip;
+}
+#management:has(#shop-header:not([hidden])) #panel-content {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  flex: 1;
+}
+.shop-categories { display: flex; gap: 5px; margin: 8px 0; }
+.shop-categories button { flex: 1; }
+.shop-categories [aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
+#shop-balance { color: var(--mint); font-size: .88rem; }
+.shop-action { text-align: end; flex: none; }
+.shop-action small { color: var(--gold); }
+.shop-action small:empty { display: none; }
+.rune { background-position: -64px -416px; }
+.potion {
+  display: inline-block;
+  width: 22px;
+  height: 26px;
+  vertical-align: middle;
+  background: linear-gradient(90deg, transparent 26%, #fff8 26% 39%, transparent 39%),
+    linear-gradient(#ab795c 0 16%, #bdc9d4 16% 42%, var(--liquid) 42% 83%, #48374d 83%);
+  --liquid: #da798c;
+  clip-path: polygon(30% 0,70% 0,70% 34%,85% 34%,85% 46%,100% 46%,100% 85%,85% 85%,85% 100%,15% 100%,15% 85%,0 85%,0 46%,15% 46%,15% 34%,30% 34%);
+}
+.potion.mana { --liquid: #69bee2; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .play-header, .play-hud { padding: 3px 8px; }
+  .play-hud { grid-template-columns: minmax(120px,1fr) auto minmax(140px,1fr); gap: 8px; }
+  .spells { grid-template-columns: repeat(4, 45px); gap: 2px; }
+  .spell-slot { min-height: 42px; padding: 0; }
+  .side-hud { grid-column: auto; display: grid; grid-template-columns: auto; justify-items: end; gap: 2px; }
+  .side-hud button { padding: 3px; }
+  .vitals { gap: 2px; }
+  #management { max-height: calc(100dvh - 12px); padding: 9px 14px; }
+  .panel-nav { margin: 5px 0; padding-bottom: 4px; }
 }

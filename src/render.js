@@ -105,9 +105,17 @@ export function createRenderer(canvas) {
       layer.width = WIDTH
       layer.height = HEIGHT
       drawRoom(layer.getContext('2d'), atlas, room)
-      backgrounds.set(room.id, layer)
+      const texture = document.createElement('canvas')
+      texture.width = texture.height = TILE * 2
+      const pattern = texture.getContext('2d')
+      for (let i = 0; i < 4; i++) tile(pattern, atlas, i, room.palette, i % 2 * TILE, Math.floor(i / 2) * TILE)
+      backgrounds.set(room.id, { layer, texture: texture.toDataURL() })
     }
-    ctx.drawImage(backgrounds.get(room.id), 0, 0)
+    const background = backgrounds.get(room.id)
+    if (previousRoom !== room) {
+      canvas.closest('.play').style.setProperty('--room-texture', `url("${background.texture}")`)
+    }
+    ctx.drawImage(background.layer, 0, 0)
     const p = run.player
     const time = run.time
     lamp(ctx, p.x, p.y, '#6cf0cd', 37)
