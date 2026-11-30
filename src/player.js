@@ -1,63 +1,76 @@
-export class Player {
-  constructor(x, y) {
-    this.x = x; this.y = y;
-    this.radius = 18; this.speed = 180;
-    this.maxHp = 100; this.hp = 100; this.gold = 0;
-    this.facingX = 1; this.facingY = 0;
-    this.attackCooldown = 0; this.dashCooldown = 0; this.healCooldown = 0;
-    this.activeSlot = 0; this.equipped = []; this.skillLibrary = []; this.skillLevels = {};
-    this.dashTime = 0; this.dashDirX = 1; this.dashDirY = 0; this.damageBonus = 0;
-    this.areaIndex = 0; this.level = 1;
-    this.absorbedColors = []; // 記錄吸收的敵人顏色
-    this.baseColor = '#5eead4'; // 玩家選擇的基礎顏色
-  }
+import { POTIONS, STATS } from './skills.js'
 
-  update(dt, keys) {
-    let dx = 0, dy = 0;
-    if (keys['w']||keys['arrowup']) dy -= 1;
-    if (keys['s']||keys['arrowdown']) dy += 1;
-    if (keys['a']||keys['arrowleft']) dx -= 1;
-    if (keys['d']||keys['arrowright']) dx += 1;
-    if (dx||dy){ const len = Math.hypot(dx,dy)||1; dx/=len; dy/=len; const boost = this.dashTime>0?1.8:1; this.x = Math.max(18, Math.min(960-18, this.x+dx*this.speed*boost*dt)); this.y = Math.max(18, Math.min(540-18, this.y+dy*this.speed*boost*dt)); this.facingX=dx; this.facingY=dy }
-    if (this.attackCooldown>0) this.attackCooldown -= dt;
-    if (this.dashCooldown>0) this.dashCooldown -= dt;
-    if (this.healCooldown>0) this.healCooldown -= dt;
-    if (this.dashTime>0){ this.dashTime -= dt; this.x = Math.max(18, Math.min(960-18, this.x+this.dashDirX*250*dt)); this.y = Math.max(18, Math.min(540-18, this.y+this.dashDirY*250*dt)); }
-  }
+export const PLAYER_RADIUS = 6
+export const maxHp = player => 100 + 5 * (player.level - 1 + player.stats.vitality)
+export const maxMana = player => 60 + 3 * (player.level - 1) + 4 * player.stats.focus
+export const moveSpeed = player => 180 + 4 * player.stats.agility
+export const xpNeeded = player => 30 + 15 * (player.level - 1)
 
-  draw(ctx){ 
-    ctx.save(); 
-    // 計算史萊姆顏色：根據吸收的敵人顏色混合
-    let slimeColor = '#5eead4'; // 預設青色
-    if (this.absorbedColors.length > 0) {
-      // 計算RGB平均值
-      let r = 0, g = 0, b = 0;
-      for (const hexColor of this.absorbedColors) {
-        const rgb = parseInt(hexColor.slice(1), 16);
-        r += (rgb >> 16) & 255;
-        g += (rgb >> 8) & 255;
-        b += rgb & 255;
-      }
-      const count = this.absorbedColors.length;
-      r = Math.round(r / count);
-      g = Math.round(g / count);
-      b = Math.round(b / count);
-      slimeColor = `#${r.toString(16).padStart(2,'0')}${g.toString(16).padStart(2,'0')}${b.toString(16).padStart(2,'0')}`;
-    }
-    ctx.fillStyle = slimeColor; 
-    ctx.beginPath(); 
-    ctx.arc(this.x,this.y,this.radius,0,Math.PI*2); 
-    ctx.fill(); 
-    if (this.facingX||this.facingY){ 
-      ctx.strokeStyle='#d1fae5'; 
-      ctx.lineWidth=3; 
-      ctx.beginPath(); 
-      ctx.moveTo(this.x,this.y); 
-      ctx.lineTo(this.x+this.facingX*18,this.y+this.facingY*18); 
-      ctx.stroke(); 
-    } 
-    ctx.restore(); 
+export function createPlayer() {
+  return {
+    x: 48, y: 136, fx: 1, fy: 0, hp: 100, mana: 60, shield: 0, decoy: false,
+    level: 1, xp: 0, points: 0, stats: Object.fromEntries(Object.keys(STATS).map(key => [key, 0])),
+    spells: { bolt: 1 }, slots: ['bolt', null, null, null], passives: [null, null, null],
+    attackCooldown: 0, healCooldown: 0, hurt: 0, casting: 0, moving: false,
   }
+}
 
-  addSkill(skillId){ if (!this.skillLibrary.includes(skillId)){ this.skillLibrary.push(skillId); this.skillLevels[skillId]=1; if (this.equipped.length<4) this.equipped.push(skillId); } else { this.skillLevels[skillId]=(this.skillLevels[skillId]||1)+1 } }
+export function tickPlayer(player, dt) {
+  player.mana = Math.min(maxMana(player), player.mana + (4 + .5 * player.stats.spirit) * dt)
+  for (const key of ['attackCooldown', 'healCooldown', 'hurt', 'casting']) {
+    player[key] = player[key] > dt + 1e-9 ? player[key] - dt : 0
+  }
+}
+
+export function earnXp(player, xp) {
+  player.xp += xp
+  while (player.xp >= xpNeeded(player)) {
+    player.xp -= xpNeeded(player)
+    player.level++
+    player.points++
+  }
+}
+
+export function allocatePoint(player, stat) {
+  if (player.points < 1 || !Object.hasOwn(STATS, stat)) return false
+  player.stats[stat]++
+  player.points--
+  return true
+}
+
+export function grantDecoy(player) {
+  player.decoy = true
+  player.shield = maxHp(player)
+}
+
+export function damagePlayer(player, damage) {
+  const amount = damage * (player.passives.includes('armor') ? .8 : 1)
+  const absorbed = Math.min(player.shield, amount)
+  player.shield -= absorbed
+  player.hp = Math.max(0, player.hp - (amount - absorbed))
+  player.hurt = .22
+}
+
+export function revive(player) {
+  if (!player.decoy) return false
+  player.decoy = false
+  player.shield = 0
+  player.hp = maxHp(player)
+  player.mana = maxMana(player)
+  return true
+}
+
+export function heal(player, amount) {
+  player.hp = Math.min(maxHp(player), player.hp + amount)
+  if (player.decoy) player.shield = Math.min(maxHp(player), player.shield + amount)
+}
+
+export function buyPotion(progress, player, resource, tier) {
+  const potion = POTIONS[tier]
+  if (!potion || !['hp', 'mana'].includes(resource) || progress.gold < potion[1]) return false
+  const [fraction, price] = potion
+  progress.gold -= price
+  if (resource === 'hp') heal(player, maxHp(player) * fraction)
+  else player.mana = Math.min(maxMana(player), player.mana + maxMana(player) * fraction)
+  return true
 }

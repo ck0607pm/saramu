@@ -1,54 +1,203 @@
-// 遊戲狀態管理
-export const GameState = {
-  INIT: 'init',
-  SELECT_COLOR: 'selectColor',
-  SELECT_DEPTH: 'selectDepth',
-  PLAYING: 'playing',
-  GAME_OVER: 'gameOver'
-};
+import { cast, updateProjectiles } from './combat.js'
+import { spawnEnemies, updateEnemies } from './enemies.js'
+import { activeRoom, DIST, ENTRANCE, EXIT, GATHER_GATE, isFree, NORMAL_ROOMS, RETURN_GATE, ROOMS, slide, waypoint } from './map.js'
+import { createPlayer, earnXp, grantDecoy, moveSpeed, PLAYER_RADIUS, revive, tickPlayer } from './player.js'
+import { addMaterial, BASE_DROP_CHANCE, ELEMENTS } from './skills.js'
 
-export const DepthLevels = {
-  SHALLOW: { id: 'shallow', name: '淺層', minLevel: 1, maxLevel: 15, enemyCountPerArea: 6, color: '#0b1220' },
-  MIDDLE: { id: 'middle', name: '中層', minLevel: 20, maxLevel: 30, enemyCountPerArea: 8, color: '#111827' },
-  DEEP: { id: 'deep', name: '深層', minLevel: 40, maxLevel: 50, enemyCountPerArea: 10, color: '#0f172a' }
-};
+const elementIds = Object.keys(ELEMENTS)
+const grovePoints = [{ x: 136, y: 102 }, { x: 237, y: 188 }, { x: 370, y: 121 }]
+export const STEP = 1 / 60
+export const INTERMISSION = 1.5
+const GATE_RADIUS = 12
+const randomElement = random => elementIds[Math.floor(random() * elementIds.length)]
 
-// 生物資料庫 - 基於真實生物
-export const BiomeCreatures = {
-  shallow: [
-    // 淺層：現實世界的小型生物
-    { id: 'cricket', name: '蟋蟀', realName: '台灣蟋蟀', type: 'insect', radius: 8, speed: 60, hp: 15, damage: 5, color: '#a78bfa', skillPool: ['dash', 'glide'] },
-    { id: 'ant', name: '螞蟻', realName: '黑色家蟻', type: 'insect', radius: 6, speed: 70, hp: 10, damage: 4, color: '#94a3b8', skillPool: ['slash', 'dash'] },
-    { id: 'lizard', name: '蜥蜴', realName: '台灣草蜥', type: 'reptile', radius: 12, speed: 50, hp: 25, damage: 7, color: '#fca5a5', skillPool: ['slash', 'glide', 'sting'] },
-    { id: 'toad', name: '蟾蜍', realName: '黑眶蟾蜍', type: 'amphibian', radius: 14, speed: 35, hp: 35, damage: 6, color: '#fbbf24', skillPool: ['poison', 'heal', 'shell'] },
-    { id: 'spider', name: '蜘蛛', realName: '狼蛛', type: 'arachnid', radius: 10, speed: 65, hp: 20, damage: 8, color: '#cbd5e1', skillPool: ['sting', 'dash', 'poison'] }
-  ],
-  middle: [
-    // 中層：較大型的生物
-    { id: 'centipede', name: '蜈蚣', realName: '台灣蜈蚣', type: 'arthropod', radius: 18, speed: 65, hp: 45, damage: 11, color: '#f97316', skillPool: ['slash', 'poison', 'dash'] },
-    { id: 'bat', name: '蝙蝠', realName: '台灣家蝠', type: 'mammal', radius: 16, speed: 90, hp: 30, damage: 9, color: '#6366f1', skillPool: ['dash', 'glide', 'sting'] },
-    { id: 'snake', name: '蛇', realName: '黑眉錦蛇', type: 'reptile', radius: 20, speed: 55, hp: 50, damage: 12, color: '#059669', skillPool: ['slash', 'poison', 'dash'] },
-    { id: 'crab', name: '蟹', realName: '台灣溪蟹', type: 'crustacean', radius: 16, speed: 40, hp: 55, damage: 10, color: '#c084fc', skillPool: ['slash', 'shell', 'dash'] },
-    { id: 'salamander', name: '蠑螈', realName: '台灣山椒魚', type: 'amphibian', radius: 14, speed: 45, hp: 40, damage: 9, color: '#ec4899', skillPool: ['poison', 'glide', 'sting'] }
-  ],
-  deep: [
-    // 深層：強大的生物和神話級生物
-    { id: 'giant_scorpion', name: '巨蠍', realName: '史前蠍王', type: 'mythic', radius: 28, speed: 60, hp: 100, damage: 18, color: '#fbbf24', skillPool: ['slash', 'poison', 'dash', 'shell'] },
-    { id: 'dragon_lizard', name: '龍蜥', realName: '地下龍族', type: 'mythic', radius: 32, speed: 70, hp: 120, damage: 20, color: '#dc2626', skillPool: ['slash', 'poison', 'glide', 'heal'] },
-    { id: 'ancient_worm', name: '古蟲', realName: '上古蚯蚓', type: 'mythic', radius: 24, speed: 50, hp: 110, damage: 16, color: '#8b5cf6', skillPool: ['poison', 'dash', 'shell', 'heal'] },
-    { id: 'cave_leviathan', name: '洞穴巨獸', realName: '深淵獵食者', type: 'mythic', radius: 36, speed: 65, hp: 140, damage: 22, color: '#0ea5e9', skillPool: ['slash', 'poison', 'glide', 'shell'] }
-  ]
-};
+function startWave(run, room) {
+  run.phase = 'combat'
+  run.delay = 0
+  run.enemies = spawnEnemies(run, room)
+}
 
-export const ColorPalette = [
-  { hex: '#5eead4', name: '青色（預設）', desc: '純淨的史萊姆顏色' },
-  { hex: '#fca5a5', name: '紅色', desc: '火焰般的紅' },
-  { hex: '#93c5fd', name: '藍色', desc: '天空般的藍' },
-  { hex: '#fbbf24', name: '金色', desc: '耀眼的金黃' },
-  { hex: '#86efac', name: '綠色', desc: '生命的綠' },
-  { hex: '#a78bfa', name: '紫色', desc: '神秘的紫' },
-  { hex: '#f87171', name: '深紅', desc: '血紅色' },
-  { hex: '#7dd3fc', name: '淺藍', desc: '清爽的淺藍' },
-  { hex: '#fb923c', name: '橙色', desc: '溫暖的橙' },
-  { hex: '#c4b5fd', name: '淡紫', desc: '柔和的淡紫' }
-];
+function enterRoom(run) {
+  Object.assign(run.player, ENTRANCE, { fx: 1, fy: 0, moving: false })
+  run.projectiles = []
+  run.grove = null
+  run.safe = false
+  const room = activeRoom(run)
+  run.egg = room.id === 'tower' ? { hits: 0, flash: 0 } : null
+  startWave(run, room)
+}
+
+export function newAdventure(random = Math.random) {
+  const route = [...NORMAL_ROOMS]
+  for (let i = route.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1))
+    ;[route[i], route[j]] = [route[j], route[i]]
+  }
+  route.splice(1 + Math.floor(random() * 3), 0, 'tower')
+  const run = {
+    route, roomIndex: 0, wave: 1, completed: 0, time: 0, player: createPlayer(),
+    phase: 'combat', delay: 0, enemies: [], projectiles: [],
+    safe: false, grove: null, egg: null, result: null,
+  }
+  enterRoom(run)
+  return run
+}
+
+function movePlayer(run, room, input, dt) {
+  const p = run.player
+  let { dx = 0, dy = 0 } = input
+  let limit = Infinity
+  if (!dx && !dy && input.destination) {
+    const point = waypoint(room, p, input.destination, PLAYER_RADIUS)
+    dx = point.x - p.x
+    dy = point.y - p.y
+    limit = Math.hypot(dx, dy)
+    if (DIST(p, input.destination) < .1 || !limit) input.destination = null
+  }
+  const length = Math.hypot(dx, dy)
+  p.moving = false
+  if (!length) return
+  const x = p.x
+  const y = p.y
+  const distance = Math.min(moveSpeed(p) * dt, limit)
+  slide(room, p, dx / length * distance, dy / length * distance, PLAYER_RADIUS)
+  const moved = Math.hypot(p.x - x, p.y - y)
+  if (!moved) return
+  p.moving = true
+  p.fx = (p.x - x) / moved
+  p.fy = (p.y - y) / moved
+}
+
+function pickMaterials(run, progress, events) {
+  for (const point of run.grove.points) {
+    if (point.taken || DIST(run.player, point) > 13) continue
+    point.taken = true
+    addMaterial(progress, point.element)
+    events.push({ kind: 'gather', ...point, color: ELEMENTS[point.element].color })
+  }
+}
+
+function useGate(run, input, events) {
+  const p = run.player
+  if (run.safe) {
+    if (DIST(p, RETURN_GATE) > GATE_RADIUS) return
+    run.safe = false
+    Object.assign(p, { x: GATHER_GATE.x + 18, y: GATHER_GATE.y })
+    events.push({ kind: 'room', text: ROOMS[run.route[run.roomIndex]].name })
+  } else if (DIST(p, EXIT) <= GATE_RADIUS) {
+    run.roomIndex++
+    run.wave++
+    enterRoom(run)
+    events.push({ kind: 'room', text: activeRoom(run).name })
+  } else if (!run.grove.visited && DIST(p, GATHER_GATE) <= GATE_RADIUS) {
+    run.grove.visited = true
+    run.safe = true
+    Object.assign(p, { x: 66, y: RETURN_GATE.y })
+    events.push({ kind: 'room', text: ROOMS.grove.name })
+  } else {
+    return
+  }
+  run.projectiles = []
+  input.destination = null
+}
+
+export function stepAdventure(run, progress, input, random = Math.random, dt = STEP) {
+  if (run.result) return []
+  const events = []
+  const room = activeRoom(run)
+  run.time += dt
+  tickPlayer(run.player, dt)
+  movePlayer(run, room, input, dt)
+  for (const slot of input.slots ?? []) cast(run, room, slot, events)
+
+  if (run.egg) run.egg.flash = Math.max(0, run.egg.flash - dt)
+  if (run.phase === 'combat') {
+    const eggIntact = run.egg && run.egg.hits < 100
+    // Enemies can land an attack during the same step as the last projectile.
+    updateEnemies(run, room, dt)
+    updateProjectiles(run, room, dt, events)
+    if (eggIntact && run.egg.hits === 100) events.push({ kind: 'egg', text: '蛋已破裂，敵人轉向你' })
+    run.enemies = run.enemies.filter(enemy => {
+      if (enemy.hp > 0) return true
+      const level = run.player.level
+      earnXp(run.player, 8)
+      progress.gold += 10
+      if (random() < BASE_DROP_CHANCE + .03 * run.player.stats.luck) addMaterial(progress, randomElement(random))
+      events.push({ kind: 'kill', x: enemy.x, y: enemy.y, color: '#ffc0a0' })
+      if (run.player.level !== level) events.push({ kind: 'level', text: '升級，獲得 1 點能力點數' })
+      return false
+    })
+
+    if (run.player.hp <= 0) {
+      if (revive(run.player)) events.push({ kind: 'revive', text: '替身消耗，已原地復活', x: run.player.x, y: run.player.y, color: '#d2a4ff' })
+      else {
+        run.result = 'defeat'
+        return [...events, { kind: 'result' }]
+      }
+    }
+    if (run.enemies.length) return events
+
+    run.completed = run.wave
+    progress.best = Math.max(progress.best, run.completed)
+    progress.gold += 25
+    addMaterial(progress, randomElement(random))
+    addMaterial(progress, randomElement(random))
+    if (run.wave === 10) {
+      run.result = 'victory'
+      events.push({ kind: 'result' })
+    } else if (run.wave % 2) {
+      run.phase = 'intermission'
+      run.delay = INTERMISSION
+      events.push({ kind: 'wave', text: '第一波清除，準備第二波' })
+    } else {
+      run.phase = 'cleared'
+      run.grove = { visited: false, points: grovePoints.map(point => ({ ...point, element: randomElement(random), taken: false })) }
+      if (run.egg && run.egg.hits < 100) {
+        grantDecoy(run.player)
+        events.push({ kind: 'reward', text: '守塔成功，獲得替身與護盾' })
+      }
+      events.push({ kind: 'clear', text: '房間已清除，黑洞已開啟' })
+    }
+    return events
+  }
+
+  updateProjectiles(run, room, dt, events)
+  if (run.phase === 'intermission') {
+    run.delay -= dt
+    if (run.delay <= 1e-9) {
+      run.wave++
+      startWave(run, room)
+      events.push({ kind: 'wave', text: '第二波開始' })
+    }
+  } else {
+    if (run.safe) pickMaterials(run, progress, events)
+    useGate(run, input, events)
+  }
+  return events
+}
+
+export function setDestination(run, input, point) {
+  if (!isFree(activeRoom(run), point.x, point.y, PLAYER_RADIUS)) return false
+  input.destination = point
+  return true
+}
+
+export function fixedClock(update) {
+  let last = null
+  let remainder = 0
+  return {
+    reset() {
+      last = null
+      remainder = 0
+    },
+    frame(timestamp) {
+      if (last !== null) remainder += Math.min(5 * STEP, Math.max(0, (timestamp - last) / 1000))
+      last = timestamp
+      const steps = Math.min(5, Math.floor((remainder + 1e-9) / STEP))
+      remainder = Math.max(0, remainder - steps * STEP)
+      for (let i = 0; i < steps; i++) {
+        if (update() === false) break
+      }
+    },
+  }
+}

@@ -1,84 +1,78 @@
-import * as GameState from './gameState.js';
+import { DIST, EGG, slide, waypoint, wallImpact } from './map.js'
+import { damagePlayer, PLAYER_RADIUS } from './player.js'
 
-export const enemies = [];
-
-function rand(min,max){return min+Math.random()*(max-min)}
-
-// 保留舊的模板供後向相容性
-const TEMPLATES = {
-  crawler:{radius:18,speed:52,hp:30,damage:8,color:'#fca5a5'},
-  hunter:{radius:20,speed:66,hp:42,damage:10,color:'#93c5fd'},
-  brute:{radius:24,speed:46,hp:62,damage:14,color:'#fbbf24'},
-  boss:{radius:32,speed:55,hp:160,damage:18,color:'#fbbf24'}
-};
-
-export function createEnemy(type, playerAreaIndex = 0, playerX=480, playerY=270){
-  const cfg = TEMPLATES[type] || TEMPLATES.crawler;
-  const angle = Math.random()*Math.PI*2; const dist = 120 + Math.random()*220;
-  return {
-    x: playerX+Math.cos(angle)*dist,
-    y: playerY+Math.sin(angle)*dist,
-    radius: cfg.radius,
-    speed: cfg.speed + playerAreaIndex*5,
-    hp: cfg.hp + playerAreaIndex*10,
-    maxHp: cfg.hp + playerAreaIndex*10,
-    damage: cfg.damage + playerAreaIndex*2,
-    color: cfg.color,
-    type,
-    attackCooldown: rand(0.6,1.5),
-    dead:false,
-    skillPool:['slash','dash','heal','poison','shell','sting','glide']
-  };
+export const ENEMY_TYPES = {
+  mite: { radius: 6, hp: 15, damage: 4, speed: 63 },
+  wisp: { radius: 6, hp: 18, damage: 5, speed: 72 },
+  shade: { radius: 7, hp: 25, damage: 6, speed: 52 },
+  sentinel: { radius: 7, hp: 33, damage: 8, speed: 43 },
 }
 
-export function createCreatureEnemy(creatureData, playerAreaIndex = 0, playerX=480, playerY=270){
-  const angle = Math.random()*Math.PI*2; 
-  const dist = 120 + Math.random()*220;
-  const hpBase = creatureData.hp + playerAreaIndex * 8;
-  return {
-    x: playerX+Math.cos(angle)*dist,
-    y: playerY+Math.sin(angle)*dist,
-    radius: creatureData.radius,
-    speed: creatureData.speed + playerAreaIndex*3,
-    hp: hpBase,
-    maxHp: hpBase,
-    damage: creatureData.damage + playerAreaIndex*2,
-    color: creatureData.color,
-    type: creatureData.id,
-    name: creatureData.name,
-    attackCooldown: rand(0.6,1.5),
-    dead:false,
-    skillPool: creatureData.skillPool || ['slash','dash','heal','poison']
-  };
+export function spawnEnemies(run, room) {
+  const scale = 1 + .12 * (run.wave - 1)
+  const count = 4 + run.wave
+  const spread = room.spawns.filter(spawn => DIST(spawn, run.player) > 52)
+  const origins = spread.length >= count ? spread : room.spawns
+  const offset = run.wave % 2 === 1 ? 0 : Math.max(0, origins.length - count)
+  return origins.slice(offset, offset + count).map((origin, i) => {
+    const type = room.types[(i + (run.wave - 1) % 2) % room.types.length]
+    const base = ENEMY_TYPES[type]
+    return {
+      ...origin, id: run.wave * 100 + i, type, radius: base.radius, speed: base.speed,
+      maxHp: base.hp * scale, hp: base.hp * scale, damage: base.damage * scale,
+      attacksEgg: room.id === 'tower' && i % 3 !== 2, attack: 0, hurt: 0, slow: 0, poison: 0,
+    }
+  })
 }
 
-export function spawnAreaEnemies(areaCfg, player, depthId = 'shallow'){
-  enemies.length = 0;
-  const total = areaCfg.enemyCount || 6;
-  const creatures = GameState.BiomeCreatures[depthId] || GameState.BiomeCreatures.shallow;
-  
-  for (let i=0;i<total;i++){ 
-    const creature = creatures[Math.floor(Math.random()*creatures.length)];
-    enemies.push(createCreatureEnemy(creature, player.areaIndex, player.x, player.y)); 
+export function hitEgg(egg) {
+  if (egg.hits < 100) egg.hits++
+  return egg.hits === 100
+}
+
+export function updateEnemies(run, room, dt) {
+  const player = run.player
+  for (const enemy of run.enemies) {
+    if (enemy.hp <= 0) continue
+    if (enemy.poison > 0) {
+      enemy.hp -= 3 * Math.min(dt, enemy.poison)
+      enemy.poison = Math.max(0, enemy.poison - dt)
+      if (enemy.hp <= 0) continue
+    }
+    enemy.hurt = Math.max(0, enemy.hurt - dt)
+    enemy.slow = Math.max(0, enemy.slow - dt)
+    enemy.attack = Math.max(0, enemy.attack - dt)
+    const defending = enemy.attacksEgg && run.egg?.hits < 100
+    const target = defending ? EGG : player
+    const reach = enemy.radius + (defending ? 12 : PLAYER_RADIUS) + 1
+    const distance = DIST(enemy, target)
+    if (distance <= reach && !wallImpact(room, enemy.x, enemy.y, target.x - enemy.x, target.y - enemy.y)) {
+      if (!enemy.attack) {
+        enemy.attack = defending ? .85 : .9
+        if (defending) {
+          hitEgg(run.egg)
+          run.egg.flash = .20
+        } else damagePlayer(player, enemy.damage)
+      }
+      continue
+    }
+    const point = waypoint(room, enemy, target, enemy.radius)
+    let dx = point.x - enemy.x
+    let dy = point.y - enemy.y
+    const length = Math.hypot(dx, dy)
+    if (!length) continue
+    const step = Math.min(length, enemy.speed * (enemy.slow ? .75 : 1) * dt)
+    dx = dx / length * step
+    dy = dy / length * step
+    for (const other of run.enemies) {
+      if (other === enemy || other.hp <= 0) continue
+      const gap = DIST(enemy, other)
+      const overlap = enemy.radius + other.radius - gap
+      if (gap > 0 && overlap > 0) {
+        dx += (enemy.x - other.x) / gap * overlap * dt * 4
+        dy += (enemy.y - other.y) / gap * overlap * dt * 4
+      }
+    }
+    slide(room, enemy, dx, dy, enemy.radius)
   }
-  
-  // Boss戰
-  if (areaCfg.boss){ 
-    const bossCreatures = GameState.BiomeCreatures[depthId] || GameState.BiomeCreatures.shallow;
-    const bossType = bossCreatures[bossCreatures.length - 1]; // 最強的生物作為Boss
-    const boss = createCreatureEnemy(bossType, player.areaIndex + 2, player.x, player.y);
-    boss.name = `${GameState.DepthLevels[depthId].name}首領 - ${boss.name}`;
-    boss.hp *= 1.5;
-    boss.maxHp *= 1.5;
-    boss.damage *= 1.3;
-    boss.skillPool = ['boss_core','slash','poison','glide'];
-    enemies.push(boss); 
-  }
 }
-
-export function updateEnemies(dt, player, createParticles, setMessage){
-  for (const enemy of enemies){ if (enemy.dead) continue; const dx=player.x-enemy.x, dy=player.y-enemy.y; const dist=Math.hypot(dx,dy)||1; if (dist<200){ enemy.x += (dx/dist)*enemy.speed*dt; enemy.y += (dy/dist)*enemy.speed*dt; } else { enemy.x += Math.cos((enemy.x+performance.now()*0.001)*0.08)*8*dt; enemy.y += Math.sin((enemy.y+performance.now()*0.002)*0.09)*8*dt; } if (enemy.attackCooldown>0) enemy.attackCooldown-=dt; if (dist < enemy.radius + player.radius + 6 && enemy.attackCooldown<=0){ player.hp -= enemy.damage; enemy.attackCooldown = 1.1; createParticles(player.x,player.y,'#f87171',10); setMessage('受到攻擊！') } }
-  for (let i=enemies.length-1;i>=0;i--) if (enemies[i].dead) enemies.splice(i,1);
-}
-
-export function drawEnemies(ctx){ for (const enemy of enemies){ ctx.save(); ctx.fillStyle = enemy.color; ctx.beginPath(); ctx.arc(enemy.x,enemy.y,enemy.radius,0,Math.PI*2); ctx.fill(); ctx.fillStyle='rgba(15,23,42,0.7)'; ctx.fillRect(enemy.x-18,enemy.y-enemy.radius-12,36,6); ctx.fillStyle='#22c55e'; ctx.fillRect(enemy.x-18,enemy.y-enemy.radius-12,(enemy.hp/enemy.maxHp)*36,6); ctx.restore(); } }
