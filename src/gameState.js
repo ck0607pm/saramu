@@ -114,7 +114,11 @@ export function stepAdventure(run, progress, input, random = Math.random, dt = S
   if (run.phase === 'combat') {
     const eggIntact = run.egg && run.egg.hits < 100
     // Enemies can land an attack during the same step as the last projectile.
+    const { hp, shield } = run.player
     updateEnemies(run, room, dt)
+    if (run.player.hp < hp || run.player.shield < shield) {
+      events.push({ kind: 'hurt', x: run.player.x, y: run.player.y, color: '#ff9693' })
+    }
     updateProjectiles(run, room, dt, events)
     if (eggIntact && run.egg.hits === 100) events.push({ kind: 'egg', text: '蛋已破裂，敵人轉向你' })
     run.enemies = run.enemies.filter(enemy => {
@@ -132,7 +136,7 @@ export function stepAdventure(run, progress, input, random = Math.random, dt = S
       if (revive(run.player)) events.push({ kind: 'revive', text: '替身消耗，已原地復活', x: run.player.x, y: run.player.y, color: '#d2a4ff' })
       else {
         run.result = 'defeat'
-        return [...events, { kind: 'result' }]
+        return [...events, { kind: 'result', outcome: run.result }]
       }
     }
     if (run.enemies.length) return events
@@ -144,7 +148,7 @@ export function stepAdventure(run, progress, input, random = Math.random, dt = S
     addMaterial(progress, randomElement(random))
     if (run.wave === 10) {
       run.result = 'victory'
-      events.push({ kind: 'result' })
+      events.push({ kind: 'result', outcome: run.result })
     } else if (run.wave % 2) {
       run.phase = 'intermission'
       run.delay = INTERMISSION
@@ -156,7 +160,7 @@ export function stepAdventure(run, progress, input, random = Math.random, dt = S
         grantDecoy(run.player)
         events.push({ kind: 'reward', text: '守塔成功，獲得替身與護盾' })
       }
-      events.push({ kind: 'clear', text: '房間已清除，黑洞已開啟' })
+      events.push({ kind: 'clear', text: '房間已清除，出口已開啟' })
     }
     return events
   }

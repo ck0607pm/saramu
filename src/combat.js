@@ -27,6 +27,10 @@ export function aim(room, player, enemies, range) {
   return best
 }
 
+export function manaCost(player, id) {
+  return SPELLS[id].mana * (player.passives.includes('economy') ? .8 : 1)
+}
+
 export function cast(run, room, slot, events) {
   const p = run.player
   const id = p.slots[slot]
@@ -34,18 +38,19 @@ export function cast(run, room, slot, events) {
   if (!spell) return false
   const healing = id === 'heal'
   const timer = healing ? 'healCooldown' : 'attackCooldown'
-  const mana = spell.mana * (p.passives.includes('economy') ? .8 : 1)
+  const mana = manaCost(p, id)
   if (p[timer] > 0 || p.mana < mana) return false
   p.mana -= mana
   p[timer] = spell.cooldown * (p.passives.includes('haste') ? .8 : 1)
   p.casting = .19
-  events.push({ kind: 'cast', x: p.x, y: p.y, color: spell.color })
   if (healing) {
+    events.push({ kind: 'cast', spell: id, x: p.x, y: p.y, color: spell.color })
     heal(p, spell.healing + 8 * (p.spells.heal - 1))
     return true
   }
   const enemy = aim(room, p, run.enemies, spell.range)
   const angle = enemy ? Math.atan2(enemy.y - p.y, enemy.x - p.x) : Math.atan2(p.fy, p.fx)
+  events.push({ kind: 'cast', spell: id, angle, x: p.x, y: p.y, color: spell.color })
   const damage = (spell.damage + 2 * p.stats.strength) * (p.passives.includes('power') ? 1.2 : 1)
   const orbit = p.passives.includes('orbit')
   const target = p.passives.includes('homing') ? enemy?.id ?? null : null
@@ -133,7 +138,7 @@ function advance(run, room, shot, dt, events) {
 
     shot.x += dx * wall.t + wall.nx * EPSILON
     shot.y += dy * wall.t + wall.ny * EPSILON
-    events.push({ kind: 'hit', x: shot.x, y: shot.y, color: SPELLS[shot.id].color })
+    events.push({ kind: 'wall', x: shot.x, y: shot.y, nx: wall.nx, ny: wall.ny, color: '#b9a997' })
     if (!shot.bounces) return false
     shot.bounces--
     remaining *= 1 - wall.t

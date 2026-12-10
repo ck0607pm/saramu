@@ -1,4 +1,5 @@
-import { activeRoom } from './map.js'
+import { manaCost } from './combat.js'
+import { activeRoom, EXIT, GATHER_GATE, HEIGHT, RETURN_GATE, WIDTH } from './map.js'
 import { maxHp, maxMana, previewPotion, xpNeeded } from './player.js'
 import { canCraft, ELEMENTS, PASSIVE_PRICE, PASSIVES, POTIONS, SPELLS, STATS } from './skills.js'
 import { ACTION_NAMES } from './storage.js'
@@ -11,6 +12,11 @@ function setText(id, text) {
   if (node.textContent !== value) node.textContent = value
 }
 
+function setHidden(id, hidden) {
+  const node = byId(id)
+  if (node.hidden !== hidden) node.hidden = hidden
+}
+
 const keyLabels = {
   Space: '空白', Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']',
   Backslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/',
@@ -18,6 +24,7 @@ const keyLabels = {
 export const labelKey = code => keyLabels[code] ?? code.replace(/^(Key|Digit)/, '').replace(/^Numpad/, 'Num ')
 const number = value => Math.ceil(value)
 const spellIds = Object.keys(SPELLS)
+const slotStatus = { empty: '', low: '魔力不足', ready: '就緒' }
 const icon = id => `<span class="pixel-icon spell-icon" aria-hidden="true" style="--icon:${spellIds.indexOf(id)}"></span>`
 
 export function showScreen(view) {
@@ -37,7 +44,11 @@ export function renderMenu(snapshot, status) {
 
 export function renderResults(run, progress, message) {
   setText('result-title', run.result === 'victory' ? '冒險勝利' : '冒險失敗')
-  setText('result-room', run.result === 'victory' ? '已清除五間房的十場戰鬥。' : `倒在${activeRoom(run).name}的第 ${run.wave} 場戰鬥。`)
+  setText('result-room', `第 ${run.roomIndex + 1} 房　${activeRoom(run).name} · 第 ${run.wave} 場`)
+  byId('results').dataset.outcome = run.result
+  const materials = Object.entries(ELEMENTS).filter(([id]) => progress.materials[id] > 0)
+  setText('result-materials', materials.map(([id, element]) => `${element.name} ×${progress.materials[id]}`).join('、') || '尚無素材')
+  setText('result-passives', progress.passives.map(id => PASSIVES[id].name).join('、') || '尚未解鎖')
   setText('result-completed', `${run.completed} / 10`)
   setText('result-best', `${progress.best} / 10`)
   setText('result-gold', `${progress.gold} 金幣`)
@@ -59,25 +70,42 @@ function waveStatus(run) {
   return `剩餘敵人 ${run.enemies.length}`
 }
 
-export function renderHud(run, progress, message, notice) {
+export function renderHud(run, progress, message, notice, prefs) {
   const p = run.player
   setText('room-count', `房間 ${run.roomIndex + 1} / 5`)
   setText('room-name', activeRoom(run).name)
   setText('wave', `第 ${run.wave} / 10 場`)
-  const firstBattle = run.wave === 1 && run.time < 7 && run.phase === 'combat'
-  setText('wave-status', firstBattle ? `${waveStatus(run)} · 點地移動，按 ${labelKey(progress.keys.spell1)} 或點法術施放` : waveStatus(run))
-  byId('egg-status').hidden = !run.egg || run.safe || run.phase === 'cleared'
-  if (run.egg) setText('egg-status', run.egg.hits < 100 ? `守護蛋 ${100 - run.egg.hits} / 100` : '蛋已破裂')
+  setText('wave-status', waveStatus(run))
+  const hints = []
+  if (prefs.hints && (!prefs.moved || !prefs.cast) && run.roomIndex === 0 && run.phase !== 'cleared') {
+    const keys = progress.keys
+    if (!prefs.moved) hints.push(`${[keys.up, keys.left, keys.down, keys.right].map(labelKey).join(' / ')} 或點地移動`)
+    const slot = p.slots.findIndex(Boolean)
+    if (!prefs.cast && slot >= 0) hints.push(`面向敵人，按住 ${labelKey(keys['spell' + (slot + 1)])} 或點法術施放`)
+  }
+  setText('battle-guide', hints.join('　·　'))
+  setHidden('battle-guide', !hints.length)
+  setHidden('exit-label', run.safe || run.phase !== 'cleared')
+  setHidden('gather-label', run.safe || run.phase !== 'cleared' || run.grove.visited)
+  setHidden('return-label', !run.safe)
+  setHidden('egg-status', !run.egg || run.safe)
+  if (run.egg && !run.safe) {
+    const remaining = 100 - run.egg.hits
+    const state = remaining === 0 ? '蛋已破裂' : run.phase === 'cleared' ? '守塔成功' : '守護蛋'
+    setText('egg-text', `${state}　${remaining} / 100`)
+    const egg = byId('egg-health')
+    if (egg.value !== remaining) egg.value = remaining
+  }
   meter('hp', p.hp, maxHp(p))
   meter('mana', p.mana, maxMana(p))
   meter('shield', p.shield, maxHp(p))
-  byId('shield-row').hidden = !p.decoy
+  setHidden('shield-row', !p.decoy)
   setText('level', `等級 ${p.level}`)
   setText('xp', `經驗 ${p.xp} / ${xpNeeded(p)}`)
   setText('points', p.points ? `${p.points} 點可分配` : '')
   setText('gold', `${progress.gold} 金幣`)
   setText('save-status', message)
-  byId('notice').hidden = !notice
+  setHidden('notice', !notice)
   setText('notice', notice ?? '')
   for (const button of byId('play').querySelectorAll('nav [data-panel]')) {
     const label = button.querySelector('kbd')
@@ -89,17 +117,23 @@ export function renderHud(run, progress, message, notice) {
     const id = p.slots[i] ?? ''
     const key = labelKey(progress.keys[`spell${i + 1}`])
     const timer = id === 'heal' ? p.healCooldown : p.attackCooldown
-    if (slot.dataset.spell !== id || slot.dataset.key !== key) {
+    const bindingChanged = slot.dataset.spell !== id || slot.dataset.key !== key
+    if (bindingChanged) {
       slot.dataset.spell = id
       slot.dataset.key = key
       slot.innerHTML = `<kbd>${key}</kbd>${id ? icon(id) : '<span class="pixel-icon" style="visibility:hidden"></span>'}
-        <span>${id ? SPELLS[id].name : '空欄'}</span><span class="cooldown" aria-hidden="true"></span>`
-      slot.setAttribute('aria-label', `第 ${i + 1} 格 ${id ? SPELLS[id].name : '空欄'}，快捷鍵 ${key}`)
-      slot.setAttribute('aria-disabled', String(!id))
+        <span>${id ? SPELLS[id].name : '空欄'}</span><span class="slot-state"></span>`
     }
-    const text = id && timer > 0 ? timer.toFixed(1) : ''
-    const cooldown = slot.querySelector('.cooldown')
-    if (cooldown.textContent !== text) cooldown.textContent = text
+    const state = !id ? 'empty' : timer > 0 ? 'cooldown' : p.mana < manaCost(p, id) ? 'low' : 'ready'
+    const status = state === 'cooldown' ? `冷卻 ${(Math.ceil(timer * 10) / 10).toFixed(1)}s` : slotStatus[state]
+    if (bindingChanged || slot.dataset.state !== state) {
+      slot.dataset.state = state
+      slot.setAttribute('aria-disabled', String(state !== 'ready'))
+      const description = state === 'cooldown' ? '冷卻中' : status
+      slot.setAttribute('aria-label', [`第 ${i + 1} 格 ${id ? SPELLS[id].name : '空欄'}`, `快捷鍵 ${key}`, description].filter(Boolean).join('，'))
+    }
+    const statusNode = slot.lastElementChild
+    if (statusNode.textContent !== status) statusNode.textContent = status
   }
 }
 
@@ -190,7 +224,7 @@ export function renderPanel(panel, snapshot, run, category, waiting, message) {
     else button.removeAttribute('aria-current')
   }
   const content = byId('panel-content')
-  byId('shop-header').hidden = panel !== 'shop'
+  setHidden('shop-header', panel !== 'shop')
   if (panel === 'shop') {
     const p = run.player
     const shield = p.decoy ? ` · 替身護盾 ${amount(p.shield)}／${maxHp(p)}` : ''
@@ -213,6 +247,11 @@ export function renderPanel(panel, snapshot, run, category, waiting, message) {
 }
 
 export function initSlots() {
+  for (const [id, point] of [['exit', EXIT], ['gather', GATHER_GATE], ['return', RETURN_GATE]]) {
+    const label = byId(id + '-label')
+    label.style.left = `${point.x / WIDTH * 100}%`
+    label.style.top = `${(point.y + 15) / HEIGHT * 100}%`
+  }
   for (let i = 0; i < 4; i++) {
     const button = document.createElement('button')
     button.className = 'spell-slot'

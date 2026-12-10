@@ -1,4 +1,6 @@
-import { fixedClock, newAdventure, setDestination, stepAdventure, STEP } from './gameState.js'
+import { createAudio } from './audio.js'
+import { changePreferences, PREFERENCES_KEY, readPreferences } from './preferences.js'
+import { fixedClock, newAdventure, setDestination, stepAdventure } from './gameState.js'
 import { HEIGHT, WIDTH } from './map.js'
 import { allocatePoint, buyPotion } from './player.js'
 import { createRenderer } from './render.js'
@@ -13,6 +15,9 @@ const storage = {
   getItem: key => window.localStorage.getItem(key),
   setItem: (key, value) => window.localStorage.setItem(key, value),
 }
+const settings = byId('settings')
+const prefs = readPreferences(storage)
+const audio = createAudio(prefs)
 const writer = createWriter(navigator.locks)
 const renderer = createRenderer(canvas)
 const arrows = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' }
@@ -37,6 +42,37 @@ let menuMessage = ''
 let panelMessage = ''
 let notice = null
 let nextSaveTime = 0
+
+function syncScene() {
+  if (document.hidden || returningFromHistory || backgroundPause || management.open) audio.scene(null)
+  else if (view === 'results') audio.scene('results')
+  else audio.scene(view === 'play' && run.phase !== 'cleared' ? 'battle' : 'explore')
+}
+
+function unlockAudio(event) {
+  if (event.isTrusted && !document.hidden) audio.unlock()
+}
+for (const type of ['pointerdown', 'click', 'keydown']) window.addEventListener(type, unlockAudio, true)
+
+function renderSettings() {
+  for (const input of settings.querySelectorAll('[data-pref]')) {
+    const key = input.dataset.pref
+    if (input.type === 'checkbox') input.checked = prefs[key]
+    else {
+      input.value = prefs[key]
+      byId(key + '-level').textContent = prefs[key] + '%'
+    }
+  }
+  byId('reset-guide').disabled = prefs.hints && !prefs.moved && !prefs.cast
+}
+
+settings.addEventListener('input', event => {
+  const { type, checked, value, dataset } = event.target
+  if (!dataset.pref) return
+  changePreferences(storage, prefs, { [dataset.pref]: type === 'checkbox' ? checked : Number(value) })
+  renderSettings()
+  audio.settings()
+})
 
 function clearInput() {
   held.clear()
@@ -85,7 +121,8 @@ function start(adventure, resumePaused = false) {
   renderer.reset()
   markHistory(true)
   showScreen(view)
-  renderHud(run, snapshot.progress, saveMessage, '')
+  renderHud(run, snapshot.progress, saveMessage, '', prefs)
+  syncScene()
   renderer.draw(run)
   canvas.focus({ preventScroll: true })
   if (backgroundPause && !document.hidden) openPanel('pause', '冒險已暫停。選擇「繼續冒險」恢復。')
@@ -111,6 +148,7 @@ async function begin(mode, fromHistory = false) {
     markHistory(false)
     if (management.open) management.close()
     showScreen(view)
+    syncScene()
     menuMessage = '另一分頁正在遊玩。請先從該分頁返回主選單，再繼續冒險。'
     refreshMenu()
     if (fromHistory) byId('continue-game').focus()
@@ -150,6 +188,7 @@ function leaveForMenu(message = '') {
   menuMessage = message
   markHistory(false)
   showScreen(view)
+  syncScene()
   refreshMenu()
   const button = snapshot.adventure ? byId('continue-game') : byId('new-game')
   button.focus({ preventScroll: true })
@@ -163,6 +202,7 @@ function finish() {
   markHistory(false)
   showScreen(view)
   renderResults(run, snapshot.progress, saveMessage)
+  syncScene()
 }
 
 function simulate() {
@@ -174,6 +214,13 @@ function simulate() {
   queued.clear()
   const events = stepAdventure(run, snapshot.progress, input)
   renderer.addEffects(events, run.time)
+  if (run.roomIndex === 0 && prefs.hints && (!prefs.moved || !prefs.cast)) {
+    const moved = prefs.moved || run.player.moving
+    const cast = prefs.cast || events.some(event => event.kind === 'cast')
+    if (moved !== prefs.moved || cast !== prefs.cast) changePreferences(storage, prefs, { moved, cast })
+  }
+  syncScene()
+  audio.play(events)
   const messages = events.filter(event => event.text).map(event => event.text)
   if (messages.length) notice = { text: messages.join(' · '), until: run.time + 2.4 }
   if (run.result) {
@@ -193,7 +240,7 @@ function frame(timestamp) {
     if (!backgroundPause && !management.open) clock.frame(timestamp)
     if (view === 'play') {
       renderer.draw(run)
-      renderHud(run, snapshot.progress, saveMessage, notice && run.time < notice.until ? notice.text : '')
+      renderHud(run, snapshot.progress, saveMessage, notice && run.time < notice.until ? notice.text : '', prefs)
     }
   }
   requestAnimationFrame(frame)
@@ -213,6 +260,7 @@ function openPanel(id, message = '') {
   waitingForKey = null
   updatePanel()
   if (!management.open) management.showModal()
+  syncScene()
 }
 
 function remap(event) {
@@ -243,7 +291,7 @@ function remap(event) {
 }
 
 window.addEventListener('keydown', event => {
-  if (view !== 'play' || document.hidden || returningFromHistory) return
+  if (view !== 'play' || document.hidden || returningFromHistory || settings.open) return
   if (management.open) {
     if (waitingForKey) remap(event)
     return
@@ -276,6 +324,11 @@ window.addEventListener('keydown', event => {
 window.addEventListener('keyup', event => held.delete(event.code))
 window.addEventListener('blur', clearInput)
 window.addEventListener('storage', event => {
+  if (event.key === PREFERENCES_KEY || event.key === null) {
+    Object.assign(prefs, readPreferences(storage))
+    if (settings.open) renderSettings()
+    audio.settings()
+  }
   if (event.key === SAVE_KEY || event.key === null) refreshMenu()
 })
 window.addEventListener('focus', refreshMenu)
@@ -283,10 +336,13 @@ window.addEventListener('focus', refreshMenu)
 canvas.addEventListener('pointerdown', event => {
   if (view !== 'play' || management.open || backgroundPause || event.button !== 0) return
   const rect = canvas.getBoundingClientRect()
-  setDestination(run, input, {
+  const point = {
     x: (event.clientX - rect.left) * WIDTH / rect.width,
     y: (event.clientY - rect.top) * HEIGHT / rect.height,
-  })
+  }
+  if (setDestination(run, input, point)) {
+    renderer.addEffects([{ kind: 'destination', ...point, color: '#baf7cf' }], run.time)
+  }
   canvas.focus({ preventScroll: true })
 })
 canvas.addEventListener('art-error', () => {
@@ -340,6 +396,16 @@ function handlePanelAction(button) {
 document.addEventListener('click', event => {
   const button = event.target.closest('button')
   if (!button || button.disabled) return
+  if (button.hasAttribute('data-settings')) {
+    renderSettings()
+    settings.showModal()
+    return
+  }
+  if (button.id === 'reset-guide') {
+    changePreferences(storage, prefs, { moved: false, cast: false, hints: true })
+    renderSettings()
+    return
+  }
   if (button.id === 'new-game') begin('new')
   else if (button.id === 'continue-game') begin('continue')
   else if (button.id === 'return-menu') {
@@ -373,6 +439,7 @@ management.addEventListener('cancel', event => {
 })
 management.addEventListener('close', () => {
   if (!management.open) waitingForKey = null
+  syncScene()
 })
 management.addEventListener('change', event => {
   const { equip, index } = event.target.dataset
@@ -402,16 +469,20 @@ overwrite.addEventListener('close', () => {
 })
 
 document.addEventListener('visibilitychange', () => {
+  syncScene()
   if (view !== 'play') return
   clearInput()
   if (document.hidden) {
     backgroundPause = true
     if (!returningFromHistory) save()
   } else if (backgroundPause && !returningFromHistory) {
+    if (settings.open) settings.close()
     openPanel('pause', '分頁曾切到背景。選擇「繼續冒險」恢復。')
   }
 })
 window.addEventListener('pagehide', () => {
+  audio.scene(null)
+  if (settings.open) settings.close()
   lifecycle++
   clearInput()
   if (view === 'play') {
@@ -427,9 +498,13 @@ window.addEventListener('pagehide', () => {
 window.addEventListener('pageshow', event => {
   if (!event.persisted) return
   if (view === 'play') begin('continue', true)
-  else refreshMenu()
+  else {
+    refreshMenu()
+    syncScene()
+  }
 })
 
+syncScene()
 initSlots()
 refreshMenu()
 requestAnimationFrame(frame)

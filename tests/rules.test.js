@@ -344,3 +344,28 @@ for (const sacrificeEgg of [false, true]) {
     assert.deepEqual(run.player.spells, { bolt: 1 })
   })
 }
+
+test('cast, enemy impact, wall impact and player damage report their actual simulation step', () => {
+  const run = newAdventure(seededRandom(39))
+  const progress = createProgress()
+  const enemy = run.enemies[0]
+  run.enemies = [enemy]
+  Object.assign(enemy, { x: 82, y: 136, speed: 0, hp: 45 })
+  const events = tick(run, progress, { slots: [0] })
+  assert.equal(events[0].kind, 'cast')
+  assert.equal(events[0].spell, 'bolt')
+  assert.equal(events[0].angle, 0)
+  assert.ok(!events.some(e => e.kind === 'hit'))
+  while (run.projectiles.length) events.push(...tick(run, progress))
+  assert.equal(events.filter(e => e.kind === 'hit').length, 1)
+  assert.equal(enemy.hp, 25)
+
+  Object.assign(run.player, { fx: -1, attackCooldown: 0 })
+  const wall = tick(run, progress, { slots: [0] })
+  while (run.projectiles.length) wall.push(...tick(run, progress))
+  assert.ok(wall.some(e => e.kind === 'wall' && e.nx === 1))
+  assert.ok(!wall.some(e => e.kind === 'hit'))
+  enemy.x = 58
+  assert.ok(tick(run, progress).some(e => e.kind === 'hurt'))
+  assert.ok(!tick(run, progress).some(e => e.kind === 'hurt'))
+})
