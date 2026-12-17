@@ -472,7 +472,8 @@ test('auto-allocate, single passive binding and layout stability', async () => {
     await page.goto(url)
 
     const hub = fixture(0)
-    hub.progress.gold = 1500
+    hub.progress.gold = 9999
+    hub.progress.best = 10
     await putSave(page, hub)
     await click(page, 'continue-game')
     await see(page, '#dungeon')
@@ -489,26 +490,26 @@ test('auto-allocate, single passive binding and layout stability', async () => {
 
     await page.locator('#panel-nav [data-panel="shop"]').click()
     await page.locator('[data-category="passives"]').click()
-    await page.locator('[data-buy="split"]').click()
-    assert.deepEqual((await saved(page)).progress.passives, ['split'])
-    assert.equal((await saved(page)).progress.gold, 500)
+    await page.locator('#panel-nav [data-panel="shop"]').click()
+    await page.locator('[data-category="passives"]').click()
+    await page.locator('[data-buy="pride"]').click()
+    assert.deepEqual((await saved(page)).progress.passives, ['pride'])
+    assert.equal((await saved(page)).progress.gold, 0)
 
     await page.locator('#panel-nav [data-panel="equipment"]').click()
-    await page.locator('[data-passive-field="id"]').selectOption('split')
-    await page.locator('[data-passive-field="spell"]').selectOption('bolt')
-    assert.deepEqual((await saved(page)).adventure.player.passive, { id: 'split', spell: 'bolt' })
+    await page.locator('[data-passive-field="id"]').selectOption('pride')
+    assert.deepEqual((await saved(page)).adventure.player.passive, { id: 'pride' })
 
     await page.reload()
     await click(page, 'continue-game')
     await click(page, 'pause')
     const persisted = await saved(page)
     assert.deepEqual(persisted.progress.autoAllocate, { enabled: true, order: ['spirit', 'strength'], index: 0 })
-    assert.deepEqual(persisted.adventure.player.passive, { id: 'split', spell: 'bolt' })
+    assert.deepEqual(persisted.adventure.player.passive, { id: 'pride' })
     await page.locator('[data-auto-remove="strength"]').click()
     assert.deepEqual((await saved(page)).progress.autoAllocate.order, ['spirit'])
     await page.locator('#panel-nav [data-panel="equipment"]').click()
-    assert.equal(await page.locator('[data-passive-field="id"]').inputValue(), 'split')
-    assert.equal(await page.locator('[data-passive-field="spell"]').inputValue(), 'bolt')
+    assert.equal(await page.locator('[data-passive-field="id"]').inputValue(), 'pride')
     await page.locator('#panel-nav [data-panel="save"]').click()
     await page.locator('[data-command="menu"]').click()
 
@@ -651,7 +652,7 @@ test('shop previews, consecutive purchases and keyboard categories survive scrol
     const passives = page.locator('[data-category="passives"]')
     await passives.click()
     assert.equal(await passives.getAttribute('aria-pressed'), 'true')
-    assert.equal(await page.locator('#panel-content [data-buy]').count(), 4)
+    assert.equal(await page.locator('#panel-content [data-buy]').count(), 14)
     assert.equal(await page.locator('#panel-content').evaluate(el => el.scrollTop), 0)
     await click(page, 'resume')
     await shop.click()
@@ -780,8 +781,8 @@ test('first-room hints, held casting and audio follow input, preferences and vis
     await page.locator('[data-command="menu"]').click()
     await see(page, '#menu')
     const dense = fixture(1)
-    dense.progress.passives = ['split']
-    equipPassive(dense.progress, dense.adventure.player, 'split', 'bolt')
+    dense.progress.passives = ['pride']
+    equipPassive(dense.progress, dense.adventure.player, 'pride')
     for (const [i, enemy] of dense.adventure.enemies.entries()) {
       Object.assign(enemy, { x: 70 + i * 2, y: 136, hp: 250, maxHp: 250, speed: 0 })
     }

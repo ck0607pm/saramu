@@ -4,7 +4,7 @@ import { fixedClock, newAdventure, setDestination, stepAdventure } from './gameS
 import { HEIGHT, WIDTH } from './map.js'
 import { allocatePoint, buyPotion } from './player.js'
 import { createRenderer } from './render.js'
-import { buyPassive, craft, equipPassive, isAttackSpell, sellMaterial, SPELLS, STATS } from './skills.js'
+import { buyFusionRecipe, buyPassive, craft, craftFusion, equipPassive, isAttackSpell, sellMaterial, SPELLS, STATS } from './skills.js'
 import { ACTION_NAMES, createWriter, DEFAULT_KEYS, readSave, SAVE_KEY, validKey, writeSave } from './storage.js'
 import { byId, initSlots, labelKey, renderHud, renderMenu, renderPanel, renderResults, showScreen } from './ui.js'
 
@@ -363,7 +363,7 @@ canvas.addEventListener('art-error', () => {
 })
 
 function handlePanelAction(button) {
-  const { command, stat, craft: recipe, buy, sell, resource, tier, bind, autoAdd, autoRemove, autoMove, dir } = button.dataset
+  const { command, stat, craft: recipe, fusionCraft, fusionBuy, buy, sell, resource, tier, bind, autoAdd, autoRemove, autoMove, dir } = button.dataset
   const p = run.player
   const { progress } = snapshot
   panelMessage = ''
@@ -418,11 +418,14 @@ function handlePanelAction(button) {
     panelMessage = `已調整${STATS[autoMove][0]}的自動配點順序。`
   } else {
     const changed = (stat && allocatePoint(p, stat)) || (recipe && craft(progress, p, recipe))
+      || (fusionCraft && craftFusion(progress, p, fusionCraft))
+      || (fusionBuy && buyFusionRecipe(progress, fusionBuy))
       || (buy && buyPassive(progress, buy)) || (sell && sellMaterial(progress, sell))
       || (resource && buyPotion(progress, p, resource, Number(tier)))
     if (!changed) return
     save()
-    panelMessage = stat ? '已分配能力點。' : sell ? '已出售 1 份素材。' : '購買成功。'
+    panelMessage = stat ? '已分配能力點。' : sell ? '已出售 1 份素材。'
+      : fusionCraft ? `融合法術 ${SPELLS[fusionCraft].name} 已強化。` : fusionBuy ? '已購買融合配方。' : '購買成功。'
     if (recipe) {
       if (p.spells[recipe] > 1) {
         panelMessage = `已強化${SPELLS[recipe].name}至 Lv.${p.spells[recipe]}。`
@@ -497,10 +500,7 @@ management.addEventListener('change', event => {
   if (passiveField) {
     if (passiveField === 'id') {
       const id = target.value || null
-      const spell = run.player.passive?.spell ?? Object.keys(run.player.spells).find(isAttackSpell) ?? 'bolt'
-      equipPassive(snapshot.progress, run.player, id, spell)
-    } else if (passiveField === 'spell' && run.player.passive) {
-      equipPassive(snapshot.progress, run.player, run.player.passive.id, target.value)
+      equipPassive(snapshot.progress, run.player, id)
     }
     save()
     panelMessage = '已更新配裝。'

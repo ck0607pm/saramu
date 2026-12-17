@@ -1,11 +1,11 @@
 import { circleImpact, DIST, isFree, wallImpact } from './map.js'
-import { heal } from './player.js'
+import { heal, maxMana, maxHp } from './player.js'
 import { GENERAL_BOUNCES, spellDamage, SPELLS } from './skills.js'
 
 const HIT_RADIUS = 2
 const ORBIT_SPEED = 5.4
 const EPSILON = .01
-const hasPassive = (player, spell, id) => player.passive?.id === id && player.passive.spell === spell
+const hasPassive = (player, id) => player.passive?.id === id
 
 export function aim(room, player, enemies, range) {
   let best = null
@@ -29,7 +29,9 @@ export function aim(room, player, enemies, range) {
 }
 
 export function manaCost(player, id) {
-  return SPELLS[id].mana
+  let cost = SPELLS[id].mana
+  if (hasPassive(player, 'temperance') && player.mana / maxMana(player) < .3) cost *= .7
+  return cost
 }
 
 export function cast(run, room, slot, events) {
@@ -43,8 +45,10 @@ export function cast(run, room, slot, events) {
   const mana = manaCost(p, id)
   if (p[timer] > 0 || p.mana < mana) return false
   p.mana -= mana
-  p[timer] = spell.cooldown
-  p[maxTimer] = spell.cooldown
+  let cooldown = spell.cooldown
+  if (hasPassive(p, 'chastity') && p.hp >= maxHp(p)) cooldown *= .8
+  p[timer] = cooldown
+  p[maxTimer] = cooldown
   p.casting = .19
   if (healing) {
     events.push({ kind: 'cast', spell: id, x: p.x, y: p.y, color: spell.color })
@@ -54,18 +58,26 @@ export function cast(run, room, slot, events) {
   const enemy = aim(room, p, run.enemies, spell.range)
   const angle = enemy ? Math.atan2(enemy.y - p.y, enemy.x - p.x) : Math.atan2(p.fy, p.fx)
   events.push({ kind: 'cast', spell: id, angle, x: p.x, y: p.y, color: spell.color })
-  const damage = spellDamage(id, p.spells[id]) + 2 * p.stats.strength
-  const orbit = hasPassive(p, id, 'orbit')
-  const target = hasPassive(p, id, 'homing') ? enemy?.id ?? null : null
-  const bounce = hasPassive(p, id, 'bounce')
-  for (const offset of hasPassive(p, id, 'split') ? [0, -.25, .25] : [0]) {
+  if (id === 'black_hole') {
+    run.zones ??= []
+    run.zones.push({ kind: 'black_hole', x: p.x + Math.cos(angle) * 90, y: p.y + Math.sin(angle) * 90, radius: 55, life: 2.8, maxLife: 2.8 })
+    return true
+  }
+  let damage = spellDamage(id, p.spells[id]) + 2 * p.stats.strength
+  if (hasPassive(p, 'pride')) damage *= 1.25
+  if (hasPassive(p, 'wrath') && p.hp / maxHp(p) < .35) damage *= 1.4
+  if (hasPassive(p, 'humility') && p.shield > 0) damage *= 1.2
+  const orbit = false
+  const target = null
+  const bounce = id === 'light_ray'
+  for (const offset of [0]) {
     const heading = angle + offset
     run.projectiles.push({
       x: p.x, y: p.y, vx: Math.cos(heading) * spell.speed, vy: Math.sin(heading) * spell.speed,
       id, damage: offset ? damage * .5 : damage, life: orbit ? 3 : spell.range / spell.speed,
       orbit, angle: heading, turn: 1, radius: 0, target, steerDelay: offset ? .14 : 0,
-      bounces: bounce ? GENERAL_BOUNCES : 0, bounceEnemies: bounce,
-      pierce: id === 'thorn' ? 2 : 1, hits: {},
+      bounces: bounce ? GENERAL_BOUNCES : 0, bounceEnemies: false,
+      pierce: id === 'blade' || id === 'light_ray' ? 999 : id === 'thorn' ? 2 : 1, hits: {},
     })
   }
   return true
@@ -74,7 +86,42 @@ export function cast(run, room, slot, events) {
 function applyHit(projectile, enemy, damage) {
   enemy.hp -= damage
   enemy.hurt = .16
+  if (projectile.id === 'blade') {
+    enemy.bleed = Math.max(enemy.bleed ?? 0, 3)
+  }
   if (projectile.id === 'water') enemy.slow = 1.5
+}
+
+export function updateZones(run, dt) {
+  run.zones = (run.zones ?? []).filter(zone => {
+    zone.life -= dt
+    if (zone.kind === 'black_hole' && zone.life <= 0) {
+      for (const enemy of run.enemies) {
+        if (enemy.hp > 0 && DIST(enemy, zone) <= zone.radius * 1.25) enemy.hp -= 45
+      }
+      return false
+    }
+    for (const enemy of run.enemies) {
+      if (enemy.hp <= 0 || DIST(enemy, zone) > zone.radius) continue
+      if (zone.kind === 'water') enemy.slow = Math.max(enemy.slow, 1.5)
+      if (zone.kind === 'thorn') {
+        enemy.poisonStacks = Math.min(10, (enemy.poisonStacks ?? 0) + dt * 4)
+        enemy.poison = Math.max(enemy.poison, 3)
+      }
+      if (zone.kind === 'black_hole') {
+        const dx = zone.x - enemy.x
+        const dy = zone.y - enemy.y
+        const distance = Math.hypot(dx, dy)
+        if (distance > 1) {
+          const pull = Math.min(distance, 55 * dt)
+          enemy.x += dx / distance * pull
+          enemy.y += dy / distance * pull
+        }
+      }
+    }
+    if (zone.life <= 0) return false
+    return true
+  })
 }
 
 function hitEnemies(run, room, shot, dx, dy, wallTime, events) {
@@ -94,9 +141,28 @@ function hitEnemies(run, room, shot, dx, dy, wallTime, events) {
     const point = { x: shot.x + dx * time, y: shot.y + dy * time }
     const color = SPELLS[shot.id].color
     events.push({ kind: shot.id === 'stone' ? 'splash' : 'hit', ...point, color })
+    if (shot.id === 'fireball') {
+      for (const other of run.enemies) {
+        if (other.hp > 0 && DIST(point, other) <= 55) {
+          if (other !== enemy) applyHit(shot, other, shot.damage * .5)
+          other.burn = Math.max(other.burn ?? 0, 3)
+        }
+      }
+    }
+    if (shot.id === 'water') {
+      run.zones ??= []
+      run.zones.push({ kind: 'water', x: point.x, y: point.y, radius: 42, life: 5, maxLife: 5 })
+    }
+    if (shot.id === 'thorn') {
+      run.zones ??= []
+      run.zones.push({ kind: 'thorn', x: point.x, y: point.y, radius: 50, life: 5, maxLife: 5 })
+    }
     if (shot.id === 'stone') {
       for (const other of run.enemies) {
-        if (other !== enemy && other.hp > 0 && DIST(point, other) <= 45) applyHit(shot, other, shot.damage * .5)
+        if (other.hp > 0 && DIST(point, other) <= 55) {
+          if (other !== enemy) applyHit(shot, other, shot.damage * .5)
+          other.stun = Math.max(other.stun ?? 0, 1.2)
+        }
       }
     }
     if (!shot.orbit && --shot.pierce === 0) {

@@ -1,4 +1,4 @@
-import { ELEMENTS, isAttackSpell, PASSIVES, SPELLS, STATS } from './skills.js'
+import { ELEMENTS, FUSIONS, isAttackSpell, PASSIVES, SPELLS, STATS } from './skills.js'
 import { ENTRANCE, HEIGHT, NORMAL_ROOMS, ROOMS, WIDTH } from './map.js'
 import { ENEMY_TYPES } from './enemies.js'
 
@@ -25,6 +25,7 @@ export const validKey = code => typeof code === 'string'
 export function createProgress() {
   return {
     gold: 0, best: 0, passives: [], recipes: [], talents: [], talentStats: {},
+    achievements: { kills: 0, healing: 0, flawless: 0, casts: 0, damageTaken: 0, sold: 0, potions: 0 },
     autoAllocate: { enabled: false, order: [], index: 0 },
     keys: { ...DEFAULT_KEYS },
     materials: Object.fromEntries(Object.keys(ELEMENTS).map(key => [key, 0])),
@@ -55,8 +56,13 @@ function validProgress(progress) {
   if (!isRecord(progress) || !whole(progress.gold) || !whole(progress.best, 0, 10)
     || !Array.isArray(progress.passives) || !progress.passives.every(id => has(PASSIVES, id))
     || new Set(progress.passives).size !== progress.passives.length
-    || !uniqueStrings(progress.recipes) || !uniqueStrings(progress.talents)
+    || !uniqueStrings(progress.recipes) || !progress.recipes.every(id => FUSIONS.some(fusion => fusion.id === id))
+    || !uniqueStrings(progress.talents)
     || !isRecord(progress.talentStats) || !Object.values(progress.talentStats).every(value => Number.isFinite(value) && value >= 0)
+    || (progress.achievements !== undefined && (
+      !isRecord(progress.achievements)
+      || !['kills', 'healing', 'flawless', 'casts', 'damageTaken', 'sold', 'potions'].every(id => progress.achievements[id] === undefined || whole(progress.achievements[id]))
+    ))
     || !validAutoAllocate(progress.autoAllocate)
     || !isRecord(progress.materials) || !Object.keys(ELEMENTS).every(id => whole(progress.materials[id], 0, 999))
     || !isRecord(progress.keys)) return false
@@ -95,7 +101,7 @@ function validRun(run, progress) {
     || !isRecord(player.spells) || !Object.entries(player.spells).every(([id, level]) => has(SPELLS, id) && whole(level, 1))
     || !slots(player.slots, 4, id => has(player.spells, id))
     || (player.passive !== null && (!isRecord(player.passive) || !progress.passives.includes(player.passive.id)
-      || !has(player.spells, player.passive.spell) || !isAttackSpell(player.passive.spell)))
+      || !has(PASSIVES, player.passive.id)))
     || player.talent !== null) return false
   if (!inHub && run.route[run.roomIndex] === 'tower'
     ? !whole(run.egg?.hits, 0, 100) || !numbers(run.egg, ['flash'])
@@ -120,6 +126,7 @@ function migrateV1(save) {
   }
   const progress = {
     gold: src.gold, best: src.best, passives: [], recipes: [], talents: [], talentStats: {},
+    achievements: { kills: 0, healing: 0, flawless: 0, casts: 0, damageTaken: 0, sold: 0, potions: 0 },
     autoAllocate: { enabled: false, order: [], index: 0 },
     keys: src.keys, materials: src.materials,
   }
@@ -190,7 +197,13 @@ export function readSave(storage) {
     }
     const save = JSON.parse(raw)
     if (save?.version === 1) return migrateV1(save)
-    if (save?.version !== VERSION || !whole(save.savedAt) || !validProgress(save.progress)
+    if (save?.version !== VERSION || !whole(save.savedAt)) throw new Error('invalid snapshot')
+    if (!isRecord(save.progress)) throw new Error('invalid snapshot')
+    if (!isRecord(save.progress.achievements)) save.progress.achievements = createProgress().achievements
+    for (const [key, value] of Object.entries(createProgress().achievements)) {
+      if (!whole(save.progress.achievements[key])) save.progress.achievements[key] = value
+    }
+    if (!validProgress(save.progress)
       || (save.adventure !== null && !validRun(save.adventure, save.progress))) throw new Error('invalid snapshot')
     return { progress: save.progress, adventure: save.adventure, savedAt: save.savedAt, error: null }
   } catch {

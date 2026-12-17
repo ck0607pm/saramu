@@ -1,4 +1,4 @@
-import { cast, updateProjectiles } from './combat.js'
+import { cast, updateProjectiles, updateZones } from './combat.js'
 import { spawnEnemies, updateEnemies } from './enemies.js'
 import { activeRoom, DIST, ENTRANCE, EXIT, HUB_PORTAL, isFree, NORMAL_ROOMS, pickSproutSpots, slide, waypoint } from './map.js'
 import { createPlayer, earnXp, grantDecoy, moveSpeed, PLAYER_RADIUS, revive, tickPlayer } from './player.js'
@@ -19,6 +19,7 @@ function startWave(run, room) {
 function enterRoom(run) {
   Object.assign(run.player, ENTRANCE, { fx: 1, fy: 0, moving: false })
   run.projectiles = []
+  run.zones = []
   run.sprouts = null
   const room = activeRoom(run)
   run.egg = room.id === 'tower' ? { hits: 0, flash: 0 } : null
@@ -42,7 +43,7 @@ export function newAdventure(random = Math.random) {
   route.splice(1 + Math.floor(random() * 3), 0, 'tower')
   return {
     route, roomIndex: 0, wave: 0, completed: 0, time: 0, player: createPlayer(),
-    phase: 'hub', delay: 0, enemies: [], projectiles: [],
+    phase: 'hub', delay: 0, enemies: [], projectiles: [], zones: [],
     sprouts: null, egg: null, towerOutcome: null, result: null, ending: null,
   }
 }
@@ -88,7 +89,9 @@ export function stepAdventure(run, progress, input, random = Math.random, dt = S
   run.time += dt
   tickPlayer(run.player, dt)
   movePlayer(run, room, input, dt)
-  for (const slot of input.slots ?? []) cast(run, room, slot, events)
+  for (const slot of input.slots ?? []) {
+    if (cast(run, room, slot, events)) progress.achievements.casts = (progress.achievements.casts ?? 0) + 1
+  }
 
   if (run.egg) run.egg.flash = Math.max(0, run.egg.flash - dt)
   if (run.phase === 'hub') {
@@ -103,6 +106,7 @@ export function stepAdventure(run, progress, input, random = Math.random, dt = S
     const eggIntact = run.egg && run.egg.hits < 100
     // Enemies can land an attack during the same step as the last projectile.
     const { hp, shield } = run.player
+    updateZones(run, dt)
     updateEnemies(run, room, dt)
     if (run.player.hp < hp || run.player.shield < shield) {
       events.push({ kind: 'hurt', x: run.player.x, y: run.player.y, color: '#ff9693' })
@@ -116,6 +120,7 @@ export function stepAdventure(run, progress, input, random = Math.random, dt = S
       if (enemy.hp > 0) return true
       const { gained, allocated } = earnXp(run.player, 8, progress.autoAllocate)
       progress.gold += 10
+      progress.achievements.kills = (progress.achievements.kills ?? 0) + 1
       if (random() < BASE_DROP_CHANCE + .03 * run.player.stats.luck) addMaterial(progress, randomElement(random))
       events.push({ kind: 'kill', x: enemy.x, y: enemy.y, color: '#ffc0a0' })
       if (gained > 0) {

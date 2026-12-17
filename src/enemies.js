@@ -22,7 +22,7 @@ export function spawnEnemies(run, room) {
     return {
       ...origin, id: run.wave * 100 + i, type, radius: base.radius, speed: base.speed,
       maxHp: base.hp * scale, hp: base.hp * scale, damage: base.damage * scale,
-      attacksEgg: room.id === 'tower' && i % 3 !== 2, attack: 0, hurt: 0, slow: 0, poison: 0, stun: 0, burn: 0,
+      attacksEgg: room.id === 'tower' && i % 3 !== 2, attack: 0, hurt: 0, slow: 0, poison: 0, poisonStacks: 0, stun: 0, burn: 0, bleed: 0,
     }
   })
 }
@@ -43,6 +43,10 @@ export function updateEnemies(run, room, dt) {
     if (enemy.burn > 0) {
       enemy.hp -= BURN_DPS * Math.min(dt, enemy.burn)
       enemy.burn = Math.max(0, enemy.burn - dt)
+    }
+    if (enemy.bleed > 0) {
+      enemy.hp -= 2 * Math.min(dt, enemy.bleed)
+      enemy.bleed = Math.max(0, enemy.bleed - dt)
     }
     if (enemy.hp <= 0) continue
     enemy.hurt = Math.max(0, enemy.hurt - dt)

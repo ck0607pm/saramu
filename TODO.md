@@ -28,7 +28,7 @@
 | 死亡立即回歸初始地圖 | 已完成（`feat/p1-core-systems`） | 歸零無替身時立即重置回初始地圖並寫入新快照，保留永久資料 |
 | 系統面板整合與「新手說明」分頁 | 已完成（`feat/p1-core-systems`） | 統一「系統」文案、新增 4 段「新手說明」分頁、全分頁固定高度不跳動 |
 | 自動配點（開關＋1–6 能力順序輪流） | 已完成（`feat/p1-core-systems`） | 升級自動分配 1 點，支援新增／移除／排序並永久保存 |
-| 一般被動重構（4 種單槽綁定指定攻擊法術） | 已完成（`feat/p1-core-systems`） | 保留追蹤／迴旋／反彈／裂變，單槽綁定指定攻擊法術（排除療癒術） |
+| 被動重構（七宗罪／七美德全法術生效） | 已完成 | 移除一般被動綁定指定法術；七宗罪／七美德裝備後影響全部法術 |
 | 一般反彈改為牆壁與敵人共用 5 次 | 已完成（`feat/p1-core-systems`） | 牆壁與敵人共用 5 次計數，保留 `bounceEnemies: false` 供融合反彈擴充 |
 | 基礎攻擊法術重複合成升級（每級 +20%） | 已完成（`feat/p1-core-systems`） | 7 種法術皆可重複強化，攻擊法術線性 `+20%`、療癒術 `+8` |
 | 敵人暈眩（與燃燒等持續傷害） | 已完成（`feat/p1-core-systems`） | `stun` 暫停移動與攻擊，`poison`／`burn` 照常生效並具視覺與存檔 |
@@ -106,8 +106,7 @@
 
 ### 8. 一般被動重構與反彈機制
 - [x] 精簡一般被動商店與定義：僅保留 **追蹤（`homing`）、迴旋（`orbit`）、反彈（`bounce`）、裂變（`split`）** 4 種，每種 1000 金幣；移除舊版 5 種（強效、毒性、迅捷、節能、鐵壁）及其在戰鬥／減傷／耗魔／冷卻中的判斷（[`src/skills.js`](src/skills.js)、[`src/combat.js`](src/combat.js)、[`src/player.js`](src/player.js)）。
-- [x] 將玩家被動欄位從「3 個全域槽」改為「**1 個一般被動＋指定套用的 1 種攻擊法術**」（排除療癒術），並更新配裝 UI（[`src/player.js`](src/player.js)、[`src/ui.js`](src/ui.js)、[`src/game.js`](src/game.js)）。
-- [x] 施法時僅在「當前施放法術 === 指定攻擊法術」時套用該一般被動（[`src/combat.js`](src/combat.js)）。
+- [x] 將玩家被動欄位改為「**1 個七宗罪／七美德**」，不綁定指定法術；配裝後效果影響全部法術（[`src/player.js`](src/player.js)、[`src/ui.js`](src/ui.js)、[`src/game.js`](src/game.js)、[`src/combat.js`](src/combat.js)）。
 - [x] 改寫一般反彈邏輯：**敵人與牆壁共用 5 次反彈計數**——投射物命中敵人時，若仍有反彈次數則彈向射程內最近無遮擋敵人或依入射法線反彈並消耗 1 次（含 `0.15s` 同目標防連擊）；`bounceEnemies: false` 保留僅牆壁反彈供 P2 融合魔彈沿用（[`src/combat.js`](src/combat.js)）。
 
 ### 9. 存檔格式升級與舊版遷移
@@ -154,7 +153,7 @@
   - 勝利雙結局（守護／蛋破裂）與死亡回歸初始地圖快照。
   - 自動配點（單項固定、多項輪流、關閉手動、跨局保留）。
   - 基礎法術重複合成升級倍率與冷卻上限追蹤。
-  - 4 種一般被動單槽綁定指定攻擊法術、牆壁與敵人共用 5 次反彈、`bounceEnemies: false` 僅牆壁反彈。
+  - 七宗罪／七美德全法術生效，不綁定指定法術。
   - 敵人暈眩暫停移動攻擊但燃燒／中毒等持續傷害仍生效。
   - `saramu_save` v1 → v2 遷移（含舊版被動捨棄與未知版本保護）。
 - [x] 更新瀏覽器驗收測試（[`tests/browser.test.js`](tests/browser.test.js)，Chromium／Firefox／WebKit 10/10 通過）與既有舊版存檔 fixture 遷移驗證（[`tests/fixtures/pre-polish-v1.json`](tests/fixtures/pre-polish-v1.json)），並以 `playwright-cli` 實測冷卻進度條與多視窗零跳動。

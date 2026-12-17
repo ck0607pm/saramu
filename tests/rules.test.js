@@ -6,7 +6,7 @@ import { BURN_DPS, ENEMY_TYPES, updateEnemies } from '../src/enemies.js'
 import { enterBattle, fixedClock, INTERMISSION, newAdventure, stepAdventure, STEP } from '../src/gameState.js'
 import { activeRoom, DIST, EGG, ENTRANCE, EXIT, HUB_PORTAL, HUB_SPAWN, isFree, NORMAL_ROOMS, ROOMS, wallImpact } from '../src/map.js'
 import { allocatePoint, buyPotion, createPlayer, damagePlayer, earnXp, grantDecoy, heal, maxHp, maxMana, previewPotion, tickPlayer, xpNeeded } from '../src/player.js'
-import { addMaterial, buyPassive, canCraft, craft, equipPassive, GENERAL_BOUNCES, isAttackSpell, PASSIVES, sellMaterial, SPELL_LEVEL_BONUS, spellDamage, SPELLS } from '../src/skills.js'
+import { addMaterial, buyFusionRecipe, buyPassive, canCraft, canCraftFusion, craft, craftFusion, equipPassive, FUSIONS, isAttackSpell, PASSIVES, sellMaterial, SPELL_LEVEL_BONUS, spellDamage, SPELLS } from '../src/skills.js'
 import { createProgress, LEGACY_KEY, readSave, SAVE_KEY, VERSION, writeSave } from '../src/storage.js'
 import { pilot, seededRandom } from './pilot.js'
 
@@ -232,11 +232,11 @@ test('shield absorbs overflow, revives once, and lethal death resets run to hub 
   p.slots = ['bolt', 'fireball', null, null]
   progress.gold = 500
   progress.materials.fire = 3
-  progress.passives = ['split']
+  progress.passives = ['pride']
   progress.best = 4
   progress.keys.up = 'KeyU'
   progress.autoAllocate = { enabled: true, order: ['strength'], index: 0 }
-  assert.ok(equipPassive(progress, p, 'split', 'bolt'))
+  assert.ok(equipPassive(progress, p, 'pride'))
 
   damagePlayer(p, 999)
   const input = { destination: { ...EXIT } }
@@ -268,7 +268,7 @@ test('shield absorbs overflow, revives once, and lethal death resets run to hub 
 
   assert.equal(progress.gold, 500)
   assert.equal(progress.materials.fire, 3)
-  assert.deepEqual(progress.passives, ['split'])
+  assert.deepEqual(progress.passives, ['pride'])
   assert.equal(progress.best, 4)
   assert.equal(progress.keys.up, 'KeyU')
   assert.deepEqual(progress.autoAllocate, { enabled: true, order: ['strength'], index: 0 })
@@ -342,29 +342,25 @@ test('aim picks angle, then distance, with line of sight, range and facing', () 
   assert.equal(aim(ROOMS.library, { x: 110, y: 136, fx: 1, fy: 0 }, [far, angled, near], 250), near)
 })
 
-test('general passives expose 4 entries, bind to a single attack spell, and reject heal or unowned entries', () => {
-  assert.deepEqual(Object.keys(PASSIVES).sort(), ['bounce', 'homing', 'orbit', 'split'])
-  assert.equal(GENERAL_BOUNCES, 5)
+test('seven sins and virtues expose 14 entries and affect all spells', () => {
+  assert.equal(Object.keys(PASSIVES).length, 14)
   const [run, progress] = freshCombat()
   const p = run.player
-  progress.gold = 5000
+  progress.gold = 9999
+  progress.best = 10
   for (const legacy of ['power', 'armor', 'poison', 'haste', 'economy']) {
     assert.equal(buyPassive(progress, legacy), false)
   }
-  assert.equal(equipPassive(progress, p, 'split', 'bolt'), false)
-  assert.equal(buyPassive(progress, 'split'), true)
+  assert.equal(equipPassive(progress, p, 'pride'), false)
+  assert.equal(buyPassive(progress, 'pride'), true)
   progress.materials.water = 1
   progress.materials.wood = 1
   assert.equal(craft(progress, p, 'heal'), true)
-  assert.equal(equipPassive(progress, p, 'split', 'heal'), false)
-  assert.equal(equipPassive(progress, p, 'split', 'fireball'), false)
-  assert.equal(p.passive, null)
-
-  assert.equal(equipPassive(progress, p, 'split', 'bolt'), true)
-  assert.deepEqual(p.passive, { id: 'split', spell: 'bolt' })
+  assert.equal(equipPassive(progress, p, 'pride'), true)
+  assert.deepEqual(p.passive, { id: 'pride' })
   run.enemies = []
   assert.equal(cast(run, ROOMS.hub, 0, []), true)
-  assert.equal(run.projectiles.length, 3)
+  assert.equal(run.projectiles.length, 1)
 
   progress.materials.fire = 2
   assert.equal(craft(progress, p, 'fireball'), true)
@@ -374,121 +370,29 @@ test('general passives expose 4 entries, bind to a single attack spell, and reje
   assert.equal(cast(run, ROOMS.hub, fireballSlot, []), true)
   assert.equal(run.projectiles.length, 1)
 
-  assert.equal(equipPassive(progress, p, null, null), true)
+  assert.equal(equipPassive(progress, p, null), true)
   assert.equal(p.passive, null)
 })
 
-test('walls stop swept projectiles, bounce shares 5 ricochets across enemies and walls, bounceEnemies false hits walls only, and orbit respects timer', () => {
-  const [run, progress] = freshCombat()
+test('walls stop swept projectiles', () => {
+  const [run] = freshCombat()
   const room = ROOMS.hub
   run.enemies = []
   Object.assign(run.player, { x: 30, y: 136, fx: -1, fy: 0 })
   cast(run, room, 0, [])
-  for (let i = 0; i < 4; i++) updateProjectiles(run, room, STEP, [])
+  for (let i = 0; i < 20; i++) updateProjectiles(run, room, STEP, [])
   assert.equal(run.projectiles.length, 0)
-
-  progress.passives = ['bounce', 'orbit']
-  run.player.attackCooldown = 0
-  equipPassive(progress, run.player, 'bounce', 'bolt')
-  cast(run, room, 0, [])
-  const straight = run.projectiles[0]
-  assert.equal(straight.bounces, GENERAL_BOUNCES)
-  assert.equal(straight.bounceEnemies, true)
-  straight.vx = -120_000
-  updateProjectiles(run, room, STEP, [])
-  assert.equal(straight.bounces, 0)
-  assert.ok(straight.vx > 0)
-  updateProjectiles(run, room, STEP, [])
-  assert.equal(run.projectiles.length, 0)
-
-  Object.assign(run.player, { x: 60, y: 60, fx: 1, fy: 0, attackCooldown: 0, mana: 60 })
-  const first = { x: 90, y: 60, id: 1, radius: 6, hp: 1, stun: 0, burn: 0 }
-  const second = { x: 90, y: 100, id: 2, radius: 6, hp: 1, stun: 0, burn: 0 }
-  run.enemies = [first, second]
-  cast(run, room, 0, [])
-  const ricochet = run.projectiles[0]
-  assert.equal(ricochet.bounces, 5)
-  for (let i = 0; i < 20 && first.hp > 0; i++) updateProjectiles(run, room, STEP, [])
-  assert.ok(first.hp <= 0)
-  assert.ok(second.hp > 0)
-  assert.equal(ricochet.bounces, 4)
-  for (let i = 0; i < 20 && second.hp > 0; i++) updateProjectiles(run, room, STEP, [])
-  assert.ok(second.hp <= 0)
-  assert.equal(ricochet.bounces, 3)
-  assert.equal(run.projectiles.length, 1)
-  const wallEvents = []
-  for (let i = 0; i < 40 && !wallEvents.some(event => event.kind === 'wall'); i++) {
-    updateProjectiles(run, room, STEP, wallEvents)
-  }
-  assert.ok(wallEvents.some(event => event.kind === 'wall'))
-  assert.equal(ricochet.bounces, 2)
-
-  run.projectiles = []
-  const target = { x: 90, y: 60, id: 3, radius: 6, hp: 100, stun: 0, burn: 0 }
-  run.enemies = [target]
-  run.player.attackCooldown = 0
-  cast(run, room, 0, [])
-  const wallOnly = run.projectiles[0]
-  wallOnly.bounces = 2
-  wallOnly.bounceEnemies = false
-  for (let i = 0; i < 20 && target.hp === 100; i++) updateProjectiles(run, room, STEP, [])
-  assert.ok(target.hp < 100)
-  assert.equal(run.projectiles.length, 0)
-
-  run.enemies = []
-  Object.assign(run.player, { x: 30, y: 136, fx: -1, fy: 0, attackCooldown: 0 })
-  cast(run, room, 0, [])
-  const wallBounce = run.projectiles[0]
-  wallBounce.bounces = 2
-  wallBounce.bounceEnemies = false
-  for (let i = 0; i < 10 && wallBounce.vx < 0; i++) updateProjectiles(run, room, STEP, [])
-  assert.equal(run.projectiles.length, 1)
-  assert.ok(wallBounce.vx > 0)
-  assert.equal(wallBounce.bounces, 1)
-
-  run.projectiles = []
-  run.player.attackCooldown = 0
-  equipPassive(progress, run.player, 'orbit', 'bolt')
-  cast(run, room, 0, [])
-  const orbit = run.projectiles[0]
-  orbit.bounces = 1
-  for (let i = 0; i < 7 && orbit.turn === 1; i++) updateProjectiles(run, room, STEP, [])
-  assert.equal(orbit.turn, -1)
-  assert.equal(orbit.bounces, 0)
-
-  run.player.attackCooldown = 0
-  run.player.x = 84
-  run.projectiles = []
-  const enemy = { x: 84, y: 136, radius: 80, hp: 200, id: 12, stun: 0, burn: 0 }
-  run.enemies = [enemy]
-  cast(run, room, 0, [])
-  for (let i = 0; i < 30; i++) {
-    run.time = i * STEP
-    updateProjectiles(run, room, STEP, [])
-  }
-  assert.equal(enemy.hp, 180)
-  run.time = .5
-  updateProjectiles(run, room, STEP, [])
-  assert.equal(enemy.hp, 160)
 })
 
-test('homing keeps a single target and falls straight when that enemy dies', () => {
+test('removed general homing passive does not add an automatic target', () => {
   const [run, progress] = freshCombat()
   const target = { x: 180, y: 136, hp: 50, id: 1, radius: 6, stun: 0, burn: 0 }
-  const other = { x: 148, y: 152, hp: 50, id: 2, radius: 6, stun: 0, burn: 0 }
-  run.enemies = [target, other]
-  progress.passives = ['homing']
-  equipPassive(progress, run.player, 'homing', 'bolt')
+  run.enemies = [target]
+  progress.passives = ['pride']
+  equipPassive(progress, run.player, 'pride')
   cast(run, ROOMS.hub, 0, [])
   const shot = run.projectiles[0]
-  assert.equal(shot.target, 1)
-  target.y -= 20
-  updateProjectiles(run, ROOMS.hub, STEP, [])
-  assert.ok(shot.vy < 0)
-  const vector = [shot.vx, shot.vy]
-  target.hp = 0
-  updateProjectiles(run, ROOMS.hub, STEP, [])
-  assert.deepEqual([shot.target, shot.vx, shot.vy], [null, ...vector])
+  assert.equal(shot.target, null)
 })
 
 test('enemy stun pauses movement and attack while poison and burn tick and persist in saves', () => {
@@ -594,17 +498,38 @@ test('repeated crafting upgrades attack spells by 20% and heal by 8, and persist
   assert.equal(progress.materials.metal, 999)
   assert.equal(sellMaterial(progress, 'metal'), true)
   assert.equal(progress.materials.metal, 998)
-  progress.gold = 1200
-  assert.equal(buyPassive(progress, 'bounce'), true)
+  progress.gold = 9999
+  progress.best = 10
+  assert.equal(buyPassive(progress, 'pride'), true)
+  progress.gold = 100
   assert.equal(buyPotion(progress, p, 'hp', 1), false)
   p.hp = 65
+  progress.gold = 100
   assert.equal(buyPotion(progress, p, 'hp', 1), true)
   assert.equal(p.hp, 100)
   const next = newAdventure(random)
   assert.deepEqual(next.player.spells, { bolt: 1 })
   assert.equal(next.player.passive, null)
-  assert.deepEqual(progress.passives, ['bounce'])
-  assert.equal(progress.gold, 150)
+  assert.deepEqual(progress.passives, ['pride'])
+  assert.equal(progress.gold, 50)
+})
+
+test('fusion recipes require bolt ingredients and can be bought and crafted', () => {
+  assert.equal(FUSIONS.length, 17)
+  for (const fusion of FUSIONS.slice(0, 5)) assert.ok(fusion.ingredients.includes('bolt'))
+  for (const fusion of FUSIONS.slice(5)) assert.ok(!fusion.ingredients.includes('bolt'))
+  const progress = createProgress()
+  const player = createPlayer()
+  progress.gold = 500
+  assert.equal(buyFusionRecipe(progress, FUSIONS[0].id), true)
+  assert.equal(progress.gold, 0)
+  assert.equal(canCraftFusion(progress, player, FUSIONS[0].id), false)
+  player.spells = { bolt: 1, fireball: 1 }
+  assert.equal(canCraftFusion(progress, player, FUSIONS[0].id), true)
+  assert.equal(craftFusion(progress, player, FUSIONS[0].id), true)
+  assert.equal(player.spells[FUSIONS[0].id], 1)
+  assert.equal(craftFusion(progress, player, FUSIONS[0].id), true)
+  assert.equal(player.spells[FUSIONS[0].id], 2)
 })
 
 test('mana potion previews respect caps and funds and leave a player without a decoy unshielded', () => {
@@ -673,9 +598,9 @@ test('v2 snapshot round-trips, legacy imports coins, v1 migrates cleanly, and un
   assert.equal(data.get(LEGACY_KEY), legacy)
 
   const [combatRun, progress] = freshCombat()
-  progress.passives = ['bounce']
+  progress.passives = ['pride']
   progress.autoAllocate = { enabled: true, order: ['strength', 'spirit'], index: 1 }
-  equipPassive(progress, combatRun.player, 'bounce', 'bolt')
+  equipPassive(progress, combatRun.player, 'pride')
   combatRun.enemies[0].stun = .4
   combatRun.enemies[0].burn = 1.5
   cast(combatRun, activeRoom(combatRun), 0, [])

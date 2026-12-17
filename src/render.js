@@ -358,6 +358,21 @@ export function createRenderer(canvas) {
         }
       }
     }
+    for (const zone of run.zones ?? []) {
+      ctx.globalAlpha = Math.max(.15, zone.life / zone.maxLife * .45)
+      ctx.fillStyle = zone.kind === 'water' ? '#77deff' : zone.kind === 'black_hole' ? '#6f3b96' : '#78d86f'
+      ctx.beginPath()
+      ctx.arc(zone.x, zone.y, zone.radius, 0, Math.PI * 2)
+      ctx.fill()
+      if (zone.kind === 'black_hole') {
+        ctx.globalAlpha = .85
+        ctx.fillStyle = '#12091d'
+        ctx.beginPath()
+        ctx.arc(zone.x, zone.y, 12 + 4 * Math.sin(animation * 8), 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.globalAlpha = 1
+    }
     for (const shot of run.projectiles) {
       const color = SPELLS[shot.id].color
       const speed = Math.hypot(shot.vx, shot.vy)

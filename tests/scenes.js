@@ -21,8 +21,8 @@ export function denseWaveTen() {
   const snapshot = fixture(10)
   snapshot.adventure.player.x = 210
   snapshot.adventure.player.y = 112
-  snapshot.progress.passives = ['split']
-  equipPassive(snapshot.progress, snapshot.adventure.player, 'split', 'bolt')
+  snapshot.progress.passives = ['pride']
+  equipPassive(snapshot.progress, snapshot.adventure.player, 'pride')
   for (let i = 0; i < 2; i++) {
     snapshot.adventure.player.attackCooldown = 0
     snapshot.adventure.player.fy = i ? 1 : 0

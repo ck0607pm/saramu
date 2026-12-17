@@ -1,7 +1,7 @@
 import { manaCost } from './combat.js'
 import { activeRoom, EXIT, HEIGHT, HUB_PORTAL, WIDTH } from './map.js'
 import { maxHp, maxMana, previewPotion, xpNeeded } from './player.js'
-import { canCraft, ELEMENTS, isAttackSpell, PASSIVE_PRICE, PASSIVES, POTIONS, spellDamage, SPELLS, STATS } from './skills.js'
+import { canCraft, canCraftFusion, ELEMENTS, FUSION_RECIPE_PRICE, FUSIONS, isAttackSpell, PASSIVE_PRICE, PASSIVES, POTIONS, spellDamage, SPELLS, STATS } from './skills.js'
 import { ACTION_NAMES } from './storage.js'
 
 export const byId = id => document.getElementById(id)
@@ -183,9 +183,28 @@ function shopItems(category, progress, player) {
   } else if (category === 'passives') {
     items = Object.entries(PASSIVES).map(([id, def]) => {
       const owned = progress.passives.includes(id)
-      return row(`<span class="pixel-icon rune" aria-hidden="true"></span> <strong>${def.name}</strong><small>${def.detail}</small>`,
-        `<div class="shop-action"><button data-buy="${id}" aria-label="購買${def.name}"${disabled(owned || progress.gold < PASSIVE_PRICE)}>${owned ? '已解鎖' : '解鎖'}</button><small>${PASSIVE_PRICE} 金幣</small></div>`)
+      const unlocked = def.check(progress)
+      return row(`<span class="pixel-icon rune" aria-hidden="true"></span> <strong>${def.name}</strong><small>${def.detail}．條件：${def.condition}</small>`,
+        `<div class="shop-action"><button data-buy="${id}" aria-label="購買${def.name}"${disabled(owned || progress.gold < PASSIVE_PRICE || !unlocked)}>${owned ? '已解鎖' : unlocked ? '解鎖' : '條件未達成'}</button><small>${PASSIVE_PRICE} 金幣</small></div>`)
     })
+  } else if (category === 'fusions') {
+    items = FUSIONS.map(fusion => {
+      const owned = progress.recipes.includes(fusion.id)
+      return row(`<strong>${fusion.name}</strong><small>${fusion.effect}需要成分：${fusion.ingredients.map(id => SPELLS[id]?.name ?? id).join('、')}</small>`,
+        `<div class="shop-action"><button data-fusion-buy="${fusion.id}" aria-label="購買${fusion.name}配方"${disabled(owned || progress.gold < FUSION_RECIPE_PRICE)}>${owned ? '已解鎖' : '購買配方'}</button><small>${FUSION_RECIPE_PRICE} 金幣</small></div>`)
+    })
+  } else if (category === 'spells') {
+    const baseSpells = Object.entries(SPELLS).filter(([, spell]) => !spell.fusion).map(([id, spell]) => {
+      const ingredients = Object.entries(spell.recipe).map(([element, count]) => `${ELEMENTS[element].name} ×${count}`).join(' ＋ ')
+      return row(`<strong>${spell.name}</strong><small>${spell.detail}配方：${ingredients} · 魔力 ${spell.mana} · 冷卻 ${spell.cooldown} 秒</small>`,
+        `<span class="shop-action"><small>合成頁素材合成</small></span>`)
+    })
+    const fusions = FUSIONS.map(fusion => {
+      const owned = progress.recipes.includes(fusion.id)
+      return row(`<strong>${fusion.name}</strong><small>融合配方：${fusion.ingredients.map(id => SPELLS[id]?.name ?? id).join('、')}</small>`,
+        `<div class="shop-action"><button data-fusion-buy="${fusion.id}" aria-label="購買${fusion.name}配方"${disabled(owned || progress.gold < FUSION_RECIPE_PRICE)}>${owned ? '已解鎖' : '購買配方'}</button><small>${FUSION_RECIPE_PRICE} 金幣</small></div>`)
+    })
+    items = [...baseSpells, ...fusions]
   } else {
     items = ['hp', 'mana'].flatMap(resource => POTIONS.map(([fraction], tier) => {
       const name = resource === 'hp' ? '生命' : '魔力'
@@ -235,29 +254,24 @@ function panelBody(panel, snapshot, run, category, waiting) {
       return row(`<label for="slots-${i}">第 ${i + 1} 格</label>`,
         `<select id="slots-${i}" data-equip="slots" data-index="${i}"><option value=""${selected(!value)}>空欄</option>${options.join('')}</select>`)
     })
-    const attackSpells = learned.filter(isAttackSpell)
     const passiveId = p.passive?.id ?? ''
-    const passiveSpell = p.passive?.spell ?? ''
     const passiveOptions = progress.passives.map(id => `<option value="${id}"${selected(passiveId === id)}>${PASSIVES[id].name}</option>`).join('')
-    const spellOptions = attackSpells.map(id => `<option value="${id}"${selected(passiveSpell === id)}>${SPELLS[id].name}</option>`).join('')
     const passiveRows = [
       row('<label for="passive-id">被動效果</label>',
         `<select id="passive-id" data-passive-field="id"><option value=""${selected(!passiveId)}>未裝備</option>${passiveOptions}</select>`),
-      row('<label for="passive-spell">套用法術</label>',
-        `<select id="passive-spell" data-passive-field="spell"${disabled(!p.passive)}>${spellOptions}</select>`),
     ]
     const passiveNote = p.passive
-      ? `<p class="panel-copy">${PASSIVES[p.passive.id].name}：${PASSIVES[p.passive.id].detail}（目前套用至${SPELLS[p.passive.spell].name}）</p>`
+      ? `<p class="panel-copy">${PASSIVES[p.passive.id].name}：${PASSIVES[p.passive.id].detail}（影響全部法術）</p>`
       : !progress.passives.length
-        ? '<p class="panel-copy">在商店購買一般被動後，即可指定套用到任一攻擊法術。</p>'
-        : '<p class="panel-copy">選擇已解鎖的一般被動，並指定要套用的攻擊法術。</p>'
+        ? '<p class="panel-copy">在商店達成條件並購買七宗罪／七美德後，即可裝備；效果影響全部法術。</p>'
+        : '<p class="panel-copy">選擇已解鎖的七宗罪／七美德；效果影響全部法術。</p>'
     return group('四格法術快捷欄', slotRows)
-      + group('一般被動（套用至指定攻擊法術）', passiveRows)
+      + group('七宗罪／七美德（影響全部法術）', passiveRows)
       + passiveNote
   }
   if (panel === 'craft') {
     const materials = Object.entries(ELEMENTS).map(([id, def]) => `${def.name} ${progress.materials[id]}`).join(' · ')
-    const recipes = Object.entries(SPELLS).map(([id, spell]) => {
+    const recipes = Object.entries(SPELLS).filter(([, spell]) => !spell.fusion).map(([id, spell]) => {
       const level = p.spells[id] ?? 0
       const ingredients = Object.entries(spell.recipe).map(([key, qty]) => `${ELEMENTS[key].name} ×${qty}`).join(' ＋ ')
       const badge = level > 0 ? `<span class="level-badge">Lv.${level}</span>` : ''
@@ -268,7 +282,16 @@ function panelBody(panel, snapshot, run, category, waiting) {
       return row(`${icon(id)} <strong>${spell.name}</strong>${badge}<small>${ingredients} · 魔力 ${spell.mana} · 冷卻 ${spell.cooldown} 秒</small><small>${effect}</small>`,
         `<button data-craft="${id}" aria-label="${action}${spell.name}"${disabled(!canCraft(progress, p, id))}>${action}</button>`)
     })
-    return `<p class="panel-copy">素材　${materials}</p><div class="panel-list">${recipes.join('')}</div>`
+    const fusionRecipes = FUSIONS.filter(fusion => progress.recipes.includes(fusion.id)).map(fusion => {
+      const level = p.spells[fusion.id] ?? 0
+      const ingredients = fusion.ingredients.map(id => SPELLS[id]?.name ?? id).join('、')
+      return row(`<strong>${fusion.name}</strong>${level ? `<span class="level-badge">Lv.${level}</span>` : ''}<small>${fusion.effect}成分：${ingredients}</small>`,
+        `<button data-fusion-craft="${fusion.id}" aria-label="${level ? '強化' : '融合'}${fusion.name}"${disabled(!canCraftFusion(progress, p, fusion.id))}>${level ? '強化融合' : '融合'}</button>`)
+    })
+    const fusionSection = fusionRecipes.length
+      ? `<h3 class="panel-heading">融合魔法</h3><div class="panel-list">${fusionRecipes.join('')}</div>`
+      : '<h3 class="panel-heading">融合魔法</h3><p class="panel-copy">尚未解鎖融合配方。</p>'
+    return `<p class="panel-copy">素材　${materials}</p><div class="panel-list">${recipes.join('')}</div>${fusionSection}`
   }
   if (panel === 'shop') return shopItems(category, progress, p)
   if (panel === 'keys') {
@@ -294,7 +317,7 @@ function panelBody(panel, snapshot, run, category, waiting) {
       <h3>初始地圖與整備</h3>
       <ul>
         <li>每次開始新冒險或戰敗回歸時，都會先回到安全的初始地圖。</li>
-        <li>可在系統選單中合成或強化法術、購買藥水與一般被動、調整快捷欄與被動套用法術，並設定升級自動配點。</li>
+        <li>可在系統選單中合成或強化法術、購買藥水、七宗罪／七美德與融合配方、調整快捷欄與被動，並設定升級自動配點。</li>
         <li>準備完成後，走入右側黑洞即可正式進入五房十場的冒險。</li>
       </ul>
     </section>
@@ -310,7 +333,7 @@ function panelBody(panel, snapshot, run, category, waiting) {
       <h3>死亡回歸與存檔</h3>
       <ul>
         <li>生命歸零時不會進入失敗畫面，而是立即回歸初始地圖重新整備。</li>
-        <li>金幣、元素素材、已購買的一般被動、融合配方、自動配點設定、按鍵與最高紀錄都會保留。</li>
+        <li>金幣、元素素材、已購買的七宗罪／七美德、融合配方、自動配點設定、按鍵與最高紀錄會跨冒險保留；只有角色、法術與配裝會在新局重置。</li>
         <li>進度會每 10 秒自動保存，並於進入戰鬥、清波、換房、拾取、購物、改鍵、死亡回歸及切到背景時立即寫入。</li>
       </ul>
     </section>`
