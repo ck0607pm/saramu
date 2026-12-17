@@ -3,7 +3,7 @@ const cues = {
   cast: ['sine', 430, 820, .11], hit: ['triangle', 760, 280, .09], splash: ['triangle', 240, 75, .19],
   wall: ['square', 126, 69, .05], hurt: ['sawtooth', 190, 65, .18], gather: ['sine', 710, 1320, .24],
   egg: ['sawtooth', 360, 57, .56], reward: ['sine', 440, 1320, .52], revive: ['triangle', 196, 784, .55],
-  wave: ['sine', 294, 392, .19], clear: ['triangle', 392, 784, .32],
+  wave: ['sine', 294, 392, .19], clear: ['triangle', 392, 784, .32], enter: ['sine', 260, 520, .28],
   victory: ['sine', 523, 1568, .64], defeat: ['triangle', 262, 98, .64],
 }
 const castPitch = { bolt: 430, fireball: 260, water: 590, thorn: 340, blade: 860, stone: 155, heal: 660 }
@@ -101,7 +101,7 @@ export function createAudio(prefs) {
       if (!context || !scene || prefs.muted || !prefs.effects) return
       const now = context.currentTime
       for (const event of events) {
-        const kind = event.kind === 'result' ? event.outcome : event.kind
+        const kind = event.kind === 'result' ? event.outcome : event.kind === 'death' ? 'defeat' : event.kind
         const cue = cues[kind]
         if (!cue || now - (recent.get(kind) ?? -1) < .045) continue
         if (voices.size >= 6) {

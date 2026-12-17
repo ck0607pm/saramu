@@ -37,11 +37,11 @@ const motifs = {
     '      bccddcccb     ', '       bcccccb      ', '   hh   bcccb  hh   ',
     '   bdchhbbbbbhcdb   ', '    bcddccccddcb    ', '     bbccccccbb     ',
   ],
-  grove: [
-    '     h      h       ', '    cdch   chhc     ', '   bcdhdc cdhdcb    ',
-    '    bcdhdcdhdcb     ', '      bcdhdcb    h  ', '  h     cdcb   chdc ',
-    '  cdhc  cdb   cdcb  ', '   bddhccdb  bccb   ', '     bcccdc ccb     ',
-    '        bcccb       ', '        bccb        ', '      abccccba      ',
+  hub: [
+    '          h          ', '      ab cdc ba      ', '    bc  cdhdc  cb    ',
+    '   b d  cdhdc  d b   ', '  b   dcdhhhdcd   b  ', ' hdccccddhhhddccccdh ',
+    '  b   dcdhhhdcd   b  ', '   b d  cdhdc  d b   ', '    bc  cdhdc  cb    ',
+    '      ab cdc ba      ', '          h          ', '    ab  b c b  ba    ',
   ],
 }
 const inks = [
@@ -50,7 +50,7 @@ const inks = [
   ['#19282e', '#2e494c', '#4d7470', '#76a394', '#b2cba2'],
   ['#291e30', '#503345', '#865369', '#ad7581', '#ddb58c'],
   ['#2a222b', '#58404a', '#936953', '#b9986e', '#ddd0a5'],
-  ['#192a2e', '#31493d', '#557353', '#85a06b', '#b5bf86'],
+  ['#192e2f', '#2e5147', '#4d806c', '#7bc192', '#a8f0ab'],
 ]
 
 function stamp(ctx, room, x, y, scale = 1) {
@@ -103,6 +103,17 @@ export function drawLandmarks(ctx, room) {
     ctx.fillRect(x - 1, 23, 9, 2)
   }
   stamp(ctx, room, 220, 2, 2)
+  if (room.id === 'hub') {
+    for (const [x, y] of [[24, 48], [456, 48], [24, 224], [456, 224]]) {
+      ctx.fillStyle = colors[1]
+      for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
+        ctx.fillRect(x + dx * 6 - (dx > 0 ? 2 : 0), y + dy * 6, 3, 1)
+        ctx.fillRect(x + dx * 6, y + dy * 6 - (dy > 0 ? 2 : 0), 1, 3)
+      }
+      ctx.fillStyle = colors[2]
+      for (const [dx, dy] of [[0, -4], [0, 4], [-4, 0], [4, 0]]) ctx.fillRect(x + dx, y + dy, 1, 1)
+    }
+  }
   for (const [col, row, cols, rows] of room.blocks) {
     const x = col * 16, y = row * 16, w = cols * 16, h = rows * 16
     if (room.id === 'library') {

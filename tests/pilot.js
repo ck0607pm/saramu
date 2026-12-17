@@ -1,5 +1,5 @@
 import { aim } from '../src/combat.js'
-import { activeRoom, DIST, EGG, EXIT, isFree, RETURN_GATE } from '../src/map.js'
+import { activeRoom, DIST, EGG, EXIT, HUB_PORTAL, isFree } from '../src/map.js'
 import { maxHp, moveSpeed } from '../src/player.js'
 import { SPELLS } from '../src/skills.js'
 
@@ -15,7 +15,7 @@ const directions = [[0, 0], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], 
 // Drive the same movement, shortcut, and shop actions that a player can use.
 export function pilot(run, progress, sacrificeEgg = false) {
   const p = run.player
-  if (run.safe) return { destination: { ...RETURN_GATE } }
+  if (run.phase === 'hub') return { destination: { ...HUB_PORTAL } }
   if (run.phase === 'cleared') return { destination: { ...EXIT } }
   if (run.phase === 'intermission') return {}
   if (p.hp < maxHp(p) * .57 && progress.gold >= 10 && !p.shield) return { potion: true }

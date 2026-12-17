@@ -5,9 +5,9 @@ export const COLS = 30
 export const ROWS = 16
 export const ENTRANCE = { x: 48, y: 136 }
 export const EXIT = { x: 438, y: 136 }
-export const GATHER_GATE = { x: 86, y: 216 }
-export const RETURN_GATE = { x: 44, y: 136 }
 export const EGG = { x: 240, y: 136 }
+export const HUB_SPAWN = { x: 240, y: 136 }
+export const HUB_PORTAL = { x: 438, y: 136 }
 
 const roomData = {
   library: ['藏書室', 0, [[6, 3, 4, 1], [6, 12, 4, 1], [13, 5, 1, 2], [13, 10, 1, 2], [19, 4, 4, 1], [19, 11, 4, 1]], ['wisp', 'mite', 'wisp', 'sentinel']],
@@ -15,7 +15,7 @@ const roomData = {
   elements: ['元素廳', 2, [[5, 4, 2, 2], [9, 10, 2, 1], [13, 6, 2, 2], [18, 9, 2, 2], [22, 4, 2, 2], [24, 11, 2, 2]], ['mite', 'sentinel', 'shade', 'mite']],
   altar: ['核心祭壇室', 3, [[6, 6, 2, 1], [8, 10, 2, 1], [12, 4, 2, 1], [14, 11, 2, 1], [18, 4, 2, 1], [21, 11, 2, 1], [23, 6, 2, 1]], ['sentinel', 'shade', 'wisp', 'sentinel']],
   tower: ['守塔房', 4, [[7, 4, 1, 2], [7, 11, 1, 2], [21, 4, 1, 2], [21, 11, 1, 2]], ['mite', 'wisp', 'shade', 'mite', 'sentinel']],
-  grove: ['元素採集區', 5, [[9, 3, 2, 1], [12, 12, 2, 1], [17, 3, 2, 2], [22, 11, 2, 2], [24, 5, 1, 2]], []],
+  hub: ['初始地圖', 5, [], []],
 }
 
 const spawnCells = [
@@ -23,6 +23,34 @@ const spawnCells = [
   [23, 2], [23, 13], [4, 3], [4, 12], [16, 2], [16, 13], [27, 6], [27, 10],
   [11, 5], [11, 10], [23, 8], [20, 8], [4, 6],
 ]
+
+const sproutCells = [
+  [3, 3], [24, 12], [15, 3], [14, 12], [24, 3], [3, 12],
+  [9, 7], [20, 7], [10, 3], [19, 12], [19, 3], [10, 12],
+  [3, 6], [25, 5], [3, 10], [25, 11], [12, 8], [17, 8],
+]
+
+export const DIST = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+
+function buildSproutSpots(room) {
+  if (room.id === 'hub') return []
+  const spots = []
+  const tryAdd = (col, row) => {
+    const spot = { x: col * TILE + TILE / 2, y: row * TILE + TILE / 2 }
+    if (!isFree(room, spot.x, spot.y, 8)) return
+    if (DIST(spot, EXIT) < 48 || DIST(spot, ENTRANCE) < 32) return
+    if (room.id === 'tower' && DIST(spot, EGG) < 42) return
+    if (spots.some(other => DIST(spot, other) < 44)) return
+    spots.push(spot)
+  }
+  for (const [col, row] of sproutCells) tryAdd(col, row)
+  if (spots.length < 6) {
+    for (let row = 2; row < ROWS - 2; row++) {
+      for (let col = 1; col < COLS - 2; col++) tryAdd(col, row)
+    }
+  }
+  return spots
+}
 
 export const ROOMS = Object.fromEntries(Object.entries(roomData).map(([id, [name, palette, blocks, types]]) => {
   const grid = new Uint8Array(COLS * ROWS)
@@ -38,11 +66,18 @@ export const ROOMS = Object.fromEntries(Object.entries(roomData).map(([id, [name
   const spawns = [...spawnCells.slice(offset), ...spawnCells.slice(0, offset)]
     .filter(([x, y]) => grid[y * COLS + x] === 0)
     .map(([x, y]) => ({ x: x * TILE + TILE / 2, y: y * TILE + TILE / 2 }))
-  return [id, { id, name, palette, blocks, types, grid, spawns }]
+  const room = { id, name, palette, blocks, types, grid, spawns }
+  room.sproutSpots = buildSproutSpots(room)
+  return [id, room]
 }))
 
 export const NORMAL_ROOMS = ['library', 'observatory', 'elements', 'altar']
-export const DIST = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+
+export function pickSproutSpots(room, avoid, count = 3) {
+  const preferred = room.sproutSpots.filter(spot => !avoid || DIST(spot, avoid) > 28)
+  const fallback = preferred.length < count ? room.sproutSpots.filter(spot => !preferred.includes(spot)) : []
+  return [...preferred, ...fallback].slice(0, count).map(spot => ({ x: spot.x, y: spot.y }))
+}
 
 function solid(room, col, row) {
   return col < 0 || col >= COLS || row < 0 || row >= ROWS || room.grid[row * COLS + col] !== 0
@@ -136,4 +171,4 @@ export function waypoint(room, actor, target, radius) {
   return wallImpact(room, actor.x, actor.y, point.x - actor.x, point.y - actor.y, radius) ? tileCenter(current) : point
 }
 
-export const activeRoom = run => ROOMS[run.safe ? 'grove' : run.route[run.roomIndex]]
+export const activeRoom = run => ROOMS[run.phase === 'hub' ? 'hub' : run.route[run.roomIndex]]

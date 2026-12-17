@@ -1,6 +1,8 @@
 import { DIST, EGG, slide, waypoint, wallImpact } from './map.js'
 import { damagePlayer, PLAYER_RADIUS } from './player.js'
 
+export const BURN_DPS = 4
+
 export const ENEMY_TYPES = {
   mite: { radius: 6, hp: 15, damage: 4, speed: 63 },
   wisp: { radius: 6, hp: 18, damage: 5, speed: 72 },
@@ -20,7 +22,7 @@ export function spawnEnemies(run, room) {
     return {
       ...origin, id: run.wave * 100 + i, type, radius: base.radius, speed: base.speed,
       maxHp: base.hp * scale, hp: base.hp * scale, damage: base.damage * scale,
-      attacksEgg: room.id === 'tower' && i % 3 !== 2, attack: 0, hurt: 0, slow: 0, poison: 0,
+      attacksEgg: room.id === 'tower' && i % 3 !== 2, attack: 0, hurt: 0, slow: 0, poison: 0, poisonStacks: 0, stun: 0, burn: 0, bleed: 0,
     }
   })
 }
@@ -37,10 +39,22 @@ export function updateEnemies(run, room, dt) {
     if (enemy.poison > 0) {
       enemy.hp -= 3 * Math.min(dt, enemy.poison)
       enemy.poison = Math.max(0, enemy.poison - dt)
-      if (enemy.hp <= 0) continue
     }
+    if (enemy.burn > 0) {
+      enemy.hp -= BURN_DPS * Math.min(dt, enemy.burn)
+      enemy.burn = Math.max(0, enemy.burn - dt)
+    }
+    if (enemy.bleed > 0) {
+      enemy.hp -= 2 * Math.min(dt, enemy.bleed)
+      enemy.bleed = Math.max(0, enemy.bleed - dt)
+    }
+    if (enemy.hp <= 0) continue
     enemy.hurt = Math.max(0, enemy.hurt - dt)
     enemy.slow = Math.max(0, enemy.slow - dt)
+    if (enemy.stun > 0) {
+      enemy.stun = Math.max(0, enemy.stun - dt)
+      continue
+    }
     enemy.attack = Math.max(0, enemy.attack - dt)
     const defending = enemy.attacksEgg && run.egg?.hits < 100
     const target = defending ? EGG : player

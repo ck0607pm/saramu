@@ -4,7 +4,7 @@ import { fixedClock, newAdventure, setDestination, stepAdventure } from './gameS
 import { HEIGHT, WIDTH } from './map.js'
 import { allocatePoint, buyPotion } from './player.js'
 import { createRenderer } from './render.js'
-import { buyPassive, craft, sellMaterial } from './skills.js'
+import { buyFusionRecipe, buyPassive, craft, craftFusion, equipPassive, isAttackSpell, sellMaterial, SPELLS, STATS } from './skills.js'
 import { ACTION_NAMES, createWriter, DEFAULT_KEYS, readSave, SAVE_KEY, validKey, writeSave } from './storage.js'
 import { byId, initSlots, labelKey, renderHud, renderMenu, renderPanel, renderResults, showScreen } from './ui.js'
 
@@ -24,7 +24,7 @@ const arrows = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'Ar
 const held = new Set()
 const queued = new Set()
 const input = { dx: 0, dy: 0, destination: null, slots: [] }
-const important = new Set(['kill', 'wave', 'clear', 'reward', 'room', 'gather', 'egg', 'revive'])
+const important = new Set(['kill', 'wave', 'clear', 'reward', 'room', 'gather', 'egg', 'revive', 'enter', 'death'])
 
 let snapshot = readSave(storage)
 let run = null
@@ -46,7 +46,7 @@ let nextSaveTime = 0
 function syncScene() {
   if (document.hidden || returningFromHistory || backgroundPause || management.open) audio.scene(null)
   else if (view === 'results') audio.scene('results')
-  else audio.scene(view === 'play' && run.phase !== 'cleared' ? 'battle' : 'explore')
+  else audio.scene(view === 'play' && (run.phase === 'combat' || run.phase === 'intermission') ? 'battle' : 'explore')
 }
 
 function unlockAudio(event) {
@@ -214,7 +214,7 @@ function simulate() {
   queued.clear()
   const events = stepAdventure(run, snapshot.progress, input)
   renderer.addEffects(events, run.time)
-  if (run.roomIndex === 0 && prefs.hints && (!prefs.moved || !prefs.cast)) {
+  if ((run.phase === 'combat' || run.phase === 'intermission') && run.roomIndex === 0 && prefs.hints && (!prefs.moved || !prefs.cast)) {
     const moved = prefs.moved || run.player.moving
     const cast = prefs.cast || events.some(event => event.kind === 'cast')
     if (moved !== prefs.moved || cast !== prefs.cast) changePreferences(storage, prefs, { moved, cast })
@@ -225,6 +225,14 @@ function simulate() {
   if (messages.length) notice = { text: messages.join(' · '), until: run.time + 2.4 }
   if (run.result) {
     finish()
+    return false
+  }
+  const died = events.some(event => event.kind === 'death')
+  if (died) {
+    renderer.reset()
+    clearInput()
+    save()
+    nextSaveTime = run.time + 10
     return false
   }
   if (run.time >= nextSaveTime || events.some(event => important.has(event.kind))) {
@@ -355,7 +363,7 @@ canvas.addEventListener('art-error', () => {
 })
 
 function handlePanelAction(button) {
-  const { command, stat, craft: recipe, buy, sell, resource, tier, bind } = button.dataset
+  const { command, stat, craft: recipe, fusionCraft, fusionBuy, buy, sell, resource, tier, bind, autoAdd, autoRemove, autoMove, dir } = button.dataset
   const p = run.player
   const { progress } = snapshot
   panelMessage = ''
@@ -378,16 +386,53 @@ function handlePanelAction(button) {
   } else if (bind) {
     waitingForKey = bind
     panelMessage = `請按下新的${ACTION_NAMES[bind]}鍵。`
+  } else if (autoAdd) {
+    const auto = progress.autoAllocate
+    if (!Object.hasOwn(STATS, autoAdd) || auto.order.includes(autoAdd)) return
+    auto.order.push(autoAdd)
+    save()
+    panelMessage = `已將${STATS[autoAdd][0]}加入自動配點順序。`
+  } else if (autoRemove) {
+    const auto = progress.autoAllocate
+    const idx = auto.order.indexOf(autoRemove)
+    if (idx < 0) return
+    auto.order.splice(idx, 1)
+    if (!auto.order.length) {
+      auto.enabled = false
+      auto.index = 0
+    } else {
+      auto.index = Math.min(auto.index, auto.order.length - 1)
+    }
+    save()
+    panelMessage = `已從自動配點移除${STATS[autoRemove][0]}。`
+  } else if (autoMove) {
+    const auto = progress.autoAllocate
+    const idx = auto.order.indexOf(autoMove)
+    const next = idx + Number(dir)
+    if (idx < 0 || next < 0 || next >= auto.order.length) return
+    const temp = auto.order[idx]
+    auto.order[idx] = auto.order[next]
+    auto.order[next] = temp
+    auto.index = Math.max(0, Math.min(auto.index, auto.order.length - 1))
+    save()
+    panelMessage = `已調整${STATS[autoMove][0]}的自動配點順序。`
   } else {
     const changed = (stat && allocatePoint(p, stat)) || (recipe && craft(progress, p, recipe))
+      || (fusionCraft && craftFusion(progress, p, fusionCraft))
+      || (fusionBuy && buyFusionRecipe(progress, fusionBuy))
       || (buy && buyPassive(progress, buy)) || (sell && sellMaterial(progress, sell))
       || (resource && buyPotion(progress, p, resource, Number(tier)))
     if (!changed) return
     save()
-    panelMessage = stat ? '已分配能力點。' : sell ? '已出售 1 份素材。' : '購買成功。'
+    panelMessage = stat ? '已分配能力點。' : sell ? '已出售 1 份素材。'
+      : fusionCraft ? `融合法術 ${SPELLS[fusionCraft].name} 已強化。` : fusionBuy ? '已購買融合配方。' : '購買成功。'
     if (recipe) {
-      const slot = p.slots.indexOf(recipe)
-      panelMessage = slot < 0 ? '合成成功，請到配裝頁選擇法術欄位。' : `合成成功，已配裝在第 ${slot + 1} 格。`
+      if (p.spells[recipe] > 1) {
+        panelMessage = `已強化${SPELLS[recipe].name}至 Lv.${p.spells[recipe]}。`
+      } else {
+        const slot = p.slots.indexOf(recipe)
+        panelMessage = slot < 0 ? '合成成功，請到配裝頁選擇法術欄位。' : `合成成功，已配裝在第 ${slot + 1} 格。`
+      }
     }
   }
   updatePanel()
@@ -442,10 +487,29 @@ management.addEventListener('close', () => {
   syncScene()
 })
 management.addEventListener('change', event => {
-  const { equip, index } = event.target.dataset
+  const target = event.target
+  if (target.hasAttribute('data-auto-toggle')) {
+    const auto = snapshot.progress.autoAllocate
+    auto.enabled = target.checked && auto.order.length > 0
+    save()
+    panelMessage = auto.enabled ? '已開啟升級自動配點。' : '已關閉升級自動配點。'
+    updatePanel()
+    return
+  }
+  const { equip, index, passiveField } = target.dataset
+  if (passiveField) {
+    if (passiveField === 'id') {
+      const id = target.value || null
+      equipPassive(snapshot.progress, run.player, id)
+    }
+    save()
+    panelMessage = '已更新配裝。'
+    updatePanel()
+    return
+  }
   if (!equip) return
   const slots = run.player[equip]
-  const value = event.target.value || null
+  const value = target.value || null
   const from = value ? slots.indexOf(value) : -1
   if (from >= 0) slots[from] = slots[index]
   slots[index] = value
