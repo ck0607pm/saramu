@@ -4,14 +4,13 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { extname, resolve, sep } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium, firefox, webkit } from 'playwright'
-import { cast } from '../src/combat.js'
-import { newAdventure, stepAdventure } from '../src/gameState.js'
-import { activeRoom, EXIT } from '../src/map.js'
-import { createProgress, SAVE_KEY } from '../src/storage.js'
-import { seededRandom } from './pilot.js'
+import { stepAdventure } from '../src/gameState.js'
+import { EGG, EXIT, GATHER_GATE, RETURN_GATE } from '../src/map.js'
+import { SAVE_KEY } from '../src/storage.js'
+import { denseWaveTen, fixture } from './scenes.js'
 
 const root = resolve(import.meta.dirname, '..')
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' }
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.wav': 'audio/wav' }
 const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://localhost').pathname
   if (path === '/away') {
@@ -50,24 +49,13 @@ const errorsIn = page => {
   return errors
 }
 
-function fixture(wave, progress = createProgress()) {
-  const random = seededRandom(39)
-  const adventure = newAdventure(random)
-  while (adventure.wave < wave) {
-    if (adventure.phase === 'combat') for (const enemy of adventure.enemies) enemy.hp = 0
-    if (adventure.phase === 'cleared') Object.assign(adventure.player, EXIT)
-    stepAdventure(adventure, progress, {}, random)
-  }
-  return { version: 1, savedAt: 1, adventure, progress }
-}
-
 async function putSave(page, snapshot) {
   await page.evaluate(([key, snapshot]) => localStorage.setItem(key, JSON.stringify(snapshot)), [SAVE_KEY, snapshot])
   await page.reload()
 }
 
 for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
-  test(`${name} desktop menu, pause, refresh, multi-tab ownership and settlement`, { timeout: 40_000 }, async () => {
+  test(`${name} desktop menu, pause, refresh, multi-tab ownership and settlement`, { timeout: 75_000 }, async () => {
     const browser = await engine.launch()
     try {
       const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' })
@@ -159,6 +147,16 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
       assert.equal(replacement.progress.keys.up, 'KeyU')
       assert.equal(replacement.adventure.player.x, 48)
       assert.equal(replacement.adventure.wave, 1)
+      await page.keyboard.press('m')
+      await page.locator('[data-command="menu"]').click()
+      await see(page, '#menu')
+
+      const legacy = JSON.parse(await readFile(new URL('./fixtures/pre-polish-v1.json', import.meta.url), 'utf8'))
+      await putSave(page, legacy)
+      await click(page, 'continue-game')
+      await textIs(page, '#room-name', '守塔房')
+      await textIs(page, '#egg-text', '100 / 100')
+      assert.deepEqual((await saved(page)).progress, legacy.progress)
       await page.keyboard.press('m')
       await page.locator('[data-command="menu"]').click()
       await see(page, '#menu')
@@ -420,8 +418,191 @@ test('shop previews, consecutive purchases and keyboard categories survive scrol
   }
 })
 
+test('first-room hints, held casting and audio follow input, preferences and visibility', { timeout: 60_000 }, async () => {
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ reducedMotion: 'reduce' })
+    // Observe real nodes without changing their playback or the game's clock.
+    await page.addInitScript(() => {
+      const probe = window.soundProbe = { loops: 0, peakLoops: 0, voices: 0, peakVoices: 0, pitches: [], lengths: [] }
+      const NativeContext = window.AudioContext
+      window.AudioContext = class extends NativeContext {
+        constructor() { super(); probe.context = this }
+        createBufferSource() {
+          const source = super.createBufferSource()
+          const start = source.start.bind(source), stop = source.stop.bind(source)
+          source.start = (...args) => {
+            if (source.loop) {
+              probe.peakLoops = Math.max(++probe.loops, probe.peakLoops)
+              probe.lengths.push(source.buffer.duration)
+            }
+            return start(...args)
+          }
+          source.stop = (...args) => { if (source.loop) probe.loops--; return stop(...args) }
+          return source
+        }
+        createOscillator() {
+          const node = super.createOscillator()
+          const start = node.start.bind(node)
+          node.start = (...args) => {
+            probe.pitches.push(node.type)
+            probe.peakVoices = Math.max(probe.peakVoices, ++probe.voices)
+            node.addEventListener('ended', () => probe.voices--)
+            return start(...args)
+          }
+          return node
+        }
+      }
+    })
+    await page.goto(url)
+    assert.equal(await page.evaluate(() => Boolean(soundProbe.context)), false)
+    const snap = fixture(1)
+    snap.progress.keys.spell1 = 'KeyJ'
+    snap.progress.keys.right = 'KeyL'
+    await putSave(page, snap)
+    await page.locator('#menu [data-settings]').click()
+    await page.waitForFunction(() => soundProbe.context?.state === 'running' && soundProbe.loops === 1)
+    const music = page.locator('#music-volume')
+    await music.focus()
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowRight')
+    assert.equal(await music.inputValue(), '1')
+    await page.locator('#effects-volume').focus()
+    await page.keyboard.press('End')
+    await page.locator('[data-pref="muted"]').check()
+    await page.waitForFunction(() => soundProbe.loops === 0 && soundProbe.context.state === 'suspended')
+    await page.reload()
+    await page.locator('#menu [data-settings]').click()
+    assert.equal(await music.inputValue(), '1')
+    assert.equal(await page.locator('#effects-volume').inputValue(), '100')
+    assert.ok(await page.locator('[data-pref="muted"]').isChecked())
+    assert.deepEqual(await saved(page), snap)
+    await page.locator('[data-pref="muted"]').uncheck()
+    await page.waitForFunction(() => soundProbe.loops === 1)
+    await page.locator('#settings button[autofocus]').click()
+    await click(page, 'continue-game')
+    await textIs(page, '#battle-guide', 'L')
+    await textIs(page, '#battle-guide', 'J')
+    await page.keyboard.down('KeyL')
+    await page.waitForFunction(() => !document.querySelector('#battle-guide').textContent.includes('移動'))
+    await page.keyboard.up('KeyL')
+    await page.keyboard.down('KeyJ')
+    await hide(page, '#battle-guide')
+    await see(page, '[data-cast="0"][data-state="cooldown"]')
+    await page.waitForFunction(() => soundProbe.pitches.filter(type => type === 'sine').length >= 3)
+    await page.keyboard.up('KeyJ')
+    await page.waitForSelector('[data-cast="0"][data-state="ready"]')
+    await click(page, 'pause')
+    await page.waitForFunction(() => soundProbe.context.state === 'suspended' && soundProbe.loops === 0)
+    await click(page, 'resume')
+    await page.waitForFunction(() => soundProbe.context.state === 'running' && soundProbe.loops === 1)
+
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await page.waitForFunction(() => soundProbe.context.state === 'suspended' && soundProbe.loops === 0)
+    await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')) })
+    await see(page, '#management[open]')
+    assert.equal(await page.evaluate(() => soundProbe.loops), 0)
+    await click(page, 'resume')
+    await page.waitForFunction(() => soundProbe.loops === 1)
+    const observed = await page.evaluate(() => ({ peak: soundProbe.peakLoops, durations: new Set(soundProbe.lengths).size }))
+    assert.deepEqual(observed, { peak: 1, durations: 2 })
+    await page.reload()
+    await click(page, 'continue-game')
+    await see(page, '#dungeon')
+    assert.ok(await page.locator('#battle-guide').isHidden())
+
+    // A dry cast leaves the first-room lesson pending and produces no repeated popup.
+    await page.keyboard.press('m')
+    await page.locator('[data-command="menu"]').click()
+    await see(page, '#menu')
+    const dry = fixture(1)
+    dry.adventure.player.mana = 0
+    await putSave(page, dry)
+    await page.locator('#menu [data-settings]').click()
+    await click(page, 'reset-guide')
+    await page.keyboard.press('Escape')
+    await click(page, 'continue-game')
+    await see(page, '[data-cast="0"][data-state="low"]')
+    await page.keyboard.down('Digit1')
+    await page.waitForTimeout(230)
+    assert.ok(await page.locator('#notice').isHidden())
+    assert.match(await page.locator('#battle-guide').textContent(), /施放/)
+    await page.keyboard.up('Digit1')
+    await page.keyboard.press('m')
+    await page.locator('[data-command="menu"]').click()
+    await see(page, '#menu')
+    const dense = fixture(1)
+    dense.progress.passives = ['split', 'orbit']
+    dense.adventure.player.passives = ['split', 'orbit', null]
+    for (const [i, enemy] of dense.adventure.enemies.entries()) {
+      Object.assign(enemy, { x: 70 + i * 2, y: 136, hp: 250, maxHp: 250, speed: 0 })
+    }
+    await putSave(page, dense)
+    await click(page, 'continue-game')
+    await see(page, '#dungeon')
+    await page.keyboard.down('Digit1')
+    await page.waitForFunction(() => soundProbe.pitches.filter(wave => wave === 'triangle').length >= 4)
+    await page.keyboard.up('Digit1')
+    assert.ok(await page.evaluate(() => soundProbe.peakVoices >= 2 && soundProbe.peakVoices <= 6))
+  } finally {
+    await browser.close()
+  }
+})
+
+test('muted tower outcomes and gate labels lead to gathering, return and the next room', async () => {
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' })
+    await page.goto(url)
+    await page.locator('#menu [data-settings]').click()
+    await page.locator('[data-pref="muted"]').check()
+    await page.keyboard.press('Escape')
+    const tower = fixture(4)
+    tower.adventure.enemies = [{ ...tower.adventure.enemies[0], x: 88, y: 136, hp: 1 }]
+    await putSave(page, tower)
+    await click(page, 'continue-game')
+    await see(page, '#dungeon')
+    await page.keyboard.press('1')
+    await textIs(page, '#egg-text', '守塔成功')
+    await see(page, '#exit-label')
+    await see(page, '#gather-label')
+    const walk = async point => {
+      const field = await page.locator('#dungeon').boundingBox()
+      await page.mouse.click(field.x + point.x / 480 * field.width, field.y + point.y / 270 * field.height)
+    }
+    await walk(GATHER_GATE)
+    await see(page, '#return-label')
+    await hide(page, '#exit-label')
+    await textIs(page, '#room-name', '元素採集區')
+    await walk({ x: 136, y: 102 })
+    await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).adventure.grove.points[0].taken, SAVE_KEY)
+    await walk(RETURN_GATE)
+    await see(page, '#exit-label')
+    await hide(page, '#gather-label')
+    await walk(EXIT)
+    await textIs(page, '#room-count', '房間 3')
+    await hide(page, '#exit-label')
+
+    await page.keyboard.press('m')
+    await page.locator('[data-command="menu"]').click()
+    await see(page, '#menu')
+    const broken = fixture(3)
+    broken.adventure.egg.hits = 99
+    Object.assign(broken.adventure.enemies[0], { x: EGG.x + 15, y: EGG.y, attacksEgg: true })
+    await putSave(page, broken)
+    await click(page, 'continue-game')
+    await textIs(page, '#egg-text', '蛋已破裂')
+    assert.equal(await page.locator('#egg-health').evaluate(el => el.value), 0)
+  } finally {
+    await browser.close()
+  }
+})
+
 test('capture menu, first battle, tower, pause and dense wave ten at desktop scales', {
-  skip: !process.env.CAPTURE_SCREENSHOTS, timeout: 45_000,
+  skip: !process.env.CAPTURE_SCREENSHOTS, timeout: 120_000,
 }, async () => {
   const browser = await chromium.launch()
   try {
@@ -432,26 +613,17 @@ test('capture menu, first battle, tower, pause and dense wave ten at desktop sca
       const directory = `test-results/${width}x${height}-${dpr}x`
       await mkdir(directory, { recursive: true })
       const capture = name => page.screenshot({ path: `${directory}/${name}.png`, animations: 'disabled' })
+      const menuBottom = await page.locator('.menu-footer').boundingBox()
+      assert.ok(menuBottom.y + menuBottom.height <= height + 1)
       await capture('menu')
       const cases = [['battle', 1], ['tower', 3], ['cleared', 2], ['wave-ten', 10]]
-      if (width === 390) cases.length = 1
       for (const [name, wave] of cases) {
-        const snapshot = fixture(wave)
+        const snapshot = wave === 10 ? denseWaveTen() : fixture(wave)
         if (name === 'cleared') {
           for (const enemy of snapshot.adventure.enemies) enemy.hp = 0
           stepAdventure(snapshot.adventure, snapshot.progress, {}, () => .5)
         }
-        if (wave === 10) {
-          snapshot.adventure.player.x = 210
-          snapshot.adventure.player.y = 112
-          snapshot.progress.passives = ['split', 'orbit', 'bounce']
-          snapshot.adventure.player.passives = [...snapshot.progress.passives]
-          for (let i = 0; i < 2; i++) {
-            snapshot.adventure.player.attackCooldown = 0
-            snapshot.adventure.player.fy = i ? 1 : 0
-            cast(snapshot.adventure, activeRoom(snapshot.adventure), 0, [])
-          }
-        }
+
         await putSave(page, snapshot)
         await click(page, 'continue-game')
         await see(page, '#dungeon')
@@ -472,6 +644,29 @@ test('capture menu, first battle, tower, pause and dense wave ten at desktop sca
         }
         await page.reload()
       }
+      const victory = fixture(10)
+      victory.adventure.enemies = [{ ...victory.adventure.enemies[0], x: 88, y: 136, hp: 1 }]
+      await putSave(page, victory)
+      await click(page, 'continue-game')
+      await see(page, '#dungeon')
+      await page.keyboard.press('1')
+      await see(page, '#results')
+      assert.equal(await page.locator('#result-title').innerText(), '冒險勝利')
+      for (const id of ['result-title', 'return-menu']) {
+        const box = await page.locator('#' + id).boundingBox()
+        assert.ok(box.y >= 0 && box.y + box.height <= height)
+      }
+      await capture('victory')
+      await click(page, 'return-menu')
+      const defeat = fixture(1)
+      defeat.adventure.player.hp = 1
+      Object.assign(defeat.adventure.enemies[0], { x: 59, y: 136 })
+      await putSave(page, defeat)
+      await click(page, 'continue-game')
+      await see(page, '#results')
+      assert.equal(await page.locator('#result-title').innerText(), '冒險失敗')
+      await capture('defeat')
+      await click(page, 'return-menu')
       await context.close()
     }
   } finally {

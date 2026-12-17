@@ -38,7 +38,7 @@ export const ROOMS = Object.fromEntries(Object.entries(roomData).map(([id, [name
   const spawns = [...spawnCells.slice(offset), ...spawnCells.slice(0, offset)]
     .filter(([x, y]) => grid[y * COLS + x] === 0)
     .map(([x, y]) => ({ x: x * TILE + TILE / 2, y: y * TILE + TILE / 2 }))
-  return [id, { id, name, palette, types, grid, spawns }]
+  return [id, { id, name, palette, blocks, types, grid, spawns }]
 }))
 
 export const NORMAL_ROOMS = ['library', 'observatory', 'elements', 'altar']
