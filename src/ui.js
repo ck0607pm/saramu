@@ -1,7 +1,7 @@
 import { manaCost } from './combat.js'
-import { activeRoom, EXIT, GATHER_GATE, HEIGHT, RETURN_GATE, WIDTH } from './map.js'
+import { activeRoom, EXIT, HEIGHT, HUB_PORTAL, WIDTH } from './map.js'
 import { maxHp, maxMana, previewPotion, xpNeeded } from './player.js'
-import { canCraft, ELEMENTS, PASSIVE_PRICE, PASSIVES, POTIONS, SPELLS, STATS } from './skills.js'
+import { canCraft, ELEMENTS, isAttackSpell, PASSIVE_PRICE, PASSIVES, POTIONS, spellDamage, SPELLS, STATS } from './skills.js'
 import { ACTION_NAMES } from './storage.js'
 
 export const byId = id => document.getElementById(id)
@@ -43,12 +43,14 @@ export function renderMenu(snapshot, status) {
 }
 
 export function renderResults(run, progress, message) {
-  setText('result-title', run.result === 'victory' ? '冒險勝利' : '冒險失敗')
-  setText('result-room', `第 ${run.roomIndex + 1} 房　${activeRoom(run).name} · 第 ${run.wave} 場`)
+  const broken = run.ending === 'broken'
+  setText('result-title', broken ? '蛋破裂結局' : '守護結局')
+  setText('result-room', `冒險勝利 · 已完成全部 10 場戰鬥（${broken ? '守塔蛋已破裂' : '守塔蛋存活'}）`)
   byId('results').dataset.outcome = run.result
   const materials = Object.entries(ELEMENTS).filter(([id]) => progress.materials[id] > 0)
   setText('result-materials', materials.map(([id, element]) => `${element.name} ×${progress.materials[id]}`).join('、') || '尚無素材')
   setText('result-passives', progress.passives.map(id => PASSIVES[id].name).join('、') || '尚未解鎖')
+  setText('result-recipes', progress.recipes?.length ? progress.recipes.join('、') : '尚未解鎖')
   setText('result-completed', `${run.completed} / 10`)
   setText('result-best', `${progress.best} / 10`)
   setText('result-gold', `${progress.gold} 金幣`)
@@ -63,21 +65,30 @@ function meter(id, value, max) {
   setText(`${id}-text`, `${number(value)} / ${max}`)
 }
 
+function placeExitLabel(point) {
+  const label = byId('exit-label')
+  const left = `${point.x / WIDTH * 100}%`
+  const top = `${(point.y + 15) / HEIGHT * 100}%`
+  if (label.style.left !== left) label.style.left = left
+  if (label.style.top !== top) label.style.top = top
+}
+
 function waveStatus(run) {
-  if (run.safe) return '走近晶芽拾取素材 · 左側淺藍門返回'
+  if (run.phase === 'hub') return '穿過右側黑洞開始冒險'
   if (run.phase === 'intermission') return `第二波將在 ${run.delay.toFixed(1)} 秒後開始`
-  if (run.phase === 'cleared') return run.grove.visited ? '走入右側紫門前往下一房' : '右側紫門前往下一房 · 左下綠門採集'
+  if (run.phase === 'cleared') return '拾取房內晶芽 · 右側紫門前往下一房'
   return `剩餘敵人 ${run.enemies.length}`
 }
 
 export function renderHud(run, progress, message, notice, prefs) {
   const p = run.player
-  setText('room-count', `房間 ${run.roomIndex + 1} / 5`)
-  setText('room-name', activeRoom(run).name)
-  setText('wave', `第 ${run.wave} / 10 場`)
+  const inHub = run.phase === 'hub'
+  setText('room-count', inHub ? '整備空間' : `房間 ${run.roomIndex + 1} / 5`)
+  setText('room-name', inHub ? '初始地圖' : activeRoom(run).name)
+  setText('wave', inHub ? '準備階段' : `第 ${run.wave} / 10 場`)
   setText('wave-status', waveStatus(run))
   const hints = []
-  if (prefs.hints && (!prefs.moved || !prefs.cast) && run.roomIndex === 0 && run.phase !== 'cleared') {
+  if (prefs.hints && (!prefs.moved || !prefs.cast) && (run.phase === 'combat' || run.phase === 'intermission') && run.roomIndex === 0) {
     const keys = progress.keys
     if (!prefs.moved) hints.push(`${[keys.up, keys.left, keys.down, keys.right].map(labelKey).join(' / ')} 或點地移動`)
     const slot = p.slots.findIndex(Boolean)
@@ -85,11 +96,14 @@ export function renderHud(run, progress, message, notice, prefs) {
   }
   setText('battle-guide', hints.join('　·　'))
   setHidden('battle-guide', !hints.length)
-  setHidden('exit-label', run.safe || run.phase !== 'cleared')
-  setHidden('gather-label', run.safe || run.phase !== 'cleared' || run.grove.visited)
-  setHidden('return-label', !run.safe)
-  setHidden('egg-status', !run.egg || run.safe)
-  if (run.egg && !run.safe) {
+  const showExit = inHub || run.phase === 'cleared'
+  setHidden('exit-label', !showExit)
+  if (showExit) {
+    setText('exit-label', inHub ? '開始冒險' : '前往下一房')
+    placeExitLabel(inHub ? HUB_PORTAL : EXIT)
+  }
+  setHidden('egg-status', !run.egg)
+  if (run.egg) {
     const remaining = 100 - run.egg.hits
     const state = remaining === 0 ? '蛋已破裂' : run.phase === 'cleared' ? '守塔成功' : '守護蛋'
     setText('egg-text', `${state}　${remaining} / 100`)
@@ -99,7 +113,12 @@ export function renderHud(run, progress, message, notice, prefs) {
   meter('hp', p.hp, maxHp(p))
   meter('mana', p.mana, maxMana(p))
   meter('shield', p.shield, maxHp(p))
-  setHidden('shield-row', !p.decoy)
+  const shieldRow = byId('shield-row')
+  const shieldInactive = String(!p.decoy)
+  if (shieldRow.dataset.inactive !== shieldInactive) {
+    shieldRow.dataset.inactive = shieldInactive
+    shieldRow.setAttribute('aria-hidden', shieldInactive)
+  }
   setText('level', `等級 ${p.level}`)
   setText('xp', `經驗 ${p.xp} / ${xpNeeded(p)}`)
   setText('points', p.points ? `${p.points} 點可分配` : '')
@@ -116,28 +135,36 @@ export function renderHud(run, progress, message, notice, prefs) {
   for (const [i, slot] of [...byId('slots').children].entries()) {
     const id = p.slots[i] ?? ''
     const key = labelKey(progress.keys[`spell${i + 1}`])
-    const timer = id === 'heal' ? p.healCooldown : p.attackCooldown
-    const bindingChanged = slot.dataset.spell !== id || slot.dataset.key !== key
+    const level = id ? p.spells[id] : 0
+    const levelKey = String(level)
+    const bindingChanged = slot.dataset.spell !== id || slot.dataset.key !== key || slot.dataset.level !== levelKey
     if (bindingChanged) {
       slot.dataset.spell = id
       slot.dataset.key = key
-      slot.innerHTML = `<kbd>${key}</kbd>${id ? icon(id) : '<span class="pixel-icon" style="visibility:hidden"></span>'}
-        <span>${id ? SPELLS[id].name : '空欄'}</span><span class="slot-state"></span>`
+      slot.dataset.level = levelKey
+      slot.innerHTML = `<kbd>${key}</kbd>${id ? icon(id) : '<span class="pixel-icon" style="visibility:hidden"></span>'}${level > 1 ? `<span class="slot-level">Lv.${level}</span>` : ''}<span class="slot-name">${id ? SPELLS[id].name : '空欄'}</span><span class="slot-footer"><span class="slot-state"></span><progress class="cooldown-bar" max="1" value="0" aria-hidden="true"></progress></span>`
     }
+    const timer = id === 'heal' ? p.healCooldown : p.attackCooldown
+    const maxTimer = id === 'heal' ? p.healCooldownMax : p.attackCooldownMax
     const state = !id ? 'empty' : timer > 0 ? 'cooldown' : p.mana < manaCost(p, id) ? 'low' : 'ready'
-    const status = state === 'cooldown' ? `冷卻 ${(Math.ceil(timer * 10) / 10).toFixed(1)}s` : slotStatus[state]
+    const ratio = state === 'cooldown' ? Math.max(0, Math.min(1, timer / (maxTimer || SPELLS[id].cooldown))) : 0
+    const rounded = Math.round(ratio * 1000) / 1000
+    const statusText = state === 'cooldown' ? '' : slotStatus[state]
     if (bindingChanged || slot.dataset.state !== state) {
       slot.dataset.state = state
       slot.setAttribute('aria-disabled', String(state !== 'ready'))
-      const description = state === 'cooldown' ? '冷卻中' : status
+      const description = state === 'cooldown' ? '冷卻中' : statusText
       slot.setAttribute('aria-label', [`第 ${i + 1} 格 ${id ? SPELLS[id].name : '空欄'}`, `快捷鍵 ${key}`, description].filter(Boolean).join('，'))
     }
-    const statusNode = slot.lastElementChild
-    if (statusNode.textContent !== status) statusNode.textContent = status
+    const footer = slot.lastElementChild
+    const statusNode = footer.firstElementChild
+    const bar = footer.lastElementChild
+    if (statusNode.textContent !== statusText) statusNode.textContent = statusText
+    if (bar.value !== rounded) bar.value = rounded
   }
 }
 
-const PANEL_TITLES = { pause: '冒險暫停', equipment: '法術與被動', craft: '元素合成', shop: '商店', keys: '按鍵設定', save: '自動存檔' }
+const PANEL_TITLES = { pause: '系統 · 能力', equipment: '系統 · 配裝', craft: '系統 · 元素合成', shop: '系統 · 商店', keys: '系統 · 按鍵設定', guide: '系統 · 新手說明', save: '系統 · 自動存檔' }
 const disabled = value => value ? ' disabled' : ''
 const selected = value => value ? ' selected' : ''
 const row = (left, right) => `<div class="panel-row"><div>${left}</div>${right}</div>`
@@ -180,27 +207,66 @@ function panelBody(panel, snapshot, run, category, waiting) {
   if (panel === 'pause') {
     const statRows = Object.entries(STATS).map(([id, [name, detail]]) => row(`<strong>${name} ${p.stats[id]}</strong><small>${detail}</small>`,
       `<button data-stat="${id}" aria-label="增加${name}"${disabled(!p.points)}>加點</button>`))
+    const auto = progress.autoAllocate
+    const items = auto.order.map((id, i) => `<div class="auto-item">
+      <span>${i + 1}. ${STATS[id][0]}${auto.enabled && i === auto.index ? '<span class="auto-badge">下次</span>' : ''}</span>
+      <div class="auto-actions">
+        <button data-auto-move="${id}" data-dir="-1" aria-label="上移${STATS[id][0]}"${disabled(i === 0)}>↑</button>
+        <button data-auto-move="${id}" data-dir="1" aria-label="下移${STATS[id][0]}"${disabled(i === auto.order.length - 1)}>↓</button>
+        <button data-auto-remove="${id}" aria-label="移除${STATS[id][0]}">移除</button>
+      </div>
+    </div>`).join('')
+    const pool = Object.keys(STATS).filter(id => !auto.order.includes(id))
+      .map(id => `<button data-auto-add="${id}">＋ ${STATS[id][0]}</button>`).join('')
+    const autoSection = `<h3 class="panel-heading">自動配點</h3>
+      <div class="auto-box">
+        <label class="auto-toggle"><input type="checkbox" data-auto-toggle${auto.enabled ? ' checked' : ''}${disabled(!auto.order.length)}> 升級時自動配點</label>
+        ${!auto.order.length ? '<small>請先從下方加入至少 1 項能力。</small>' : ''}
+        ${items ? `<div class="auto-list">${items}</div>` : ''}
+        ${pool ? `<div class="auto-pool">${pool}</div>` : ''}
+      </div>`
     return `<p class="panel-copy">等級 ${p.level} · 可分配 ${p.points} 點</p>
-      <div class="panel-list">${statRows.join('')}</div><div class="panel-footer"><button data-command="menu">儲存並返回主選單</button></div>`
+      <div class="panel-list">${statRows.join('')}</div>${autoSection}<div class="panel-footer"><button data-command="menu">儲存並返回主選單</button></div>`
   }
   if (panel === 'equipment') {
-    const select = (type, values, ids, definitions) => values.map((value, i) => {
-      const options = ids.map(id => `<option value="${id}"${selected(value === id)}>${definitions[id].name}${id === 'heal' ? ` Lv.${p.spells.heal}` : ''}</option>`)
-      return row(`<label for="${type}-${i}">第 ${i + 1} 格</label>`,
-        `<select id="${type}-${i}" data-equip="${type}" data-index="${i}"><option value=""${selected(!value)}>空欄</option>${options.join('')}</select>`)
+    const learned = Object.keys(p.spells)
+    const slotRows = p.slots.map((value, i) => {
+      const options = learned.map(id => `<option value="${id}"${selected(value === id)}>${SPELLS[id].name} Lv.${p.spells[id]}</option>`)
+      return row(`<label for="slots-${i}">第 ${i + 1} 格</label>`,
+        `<select id="slots-${i}" data-equip="slots" data-index="${i}"><option value=""${selected(!value)}>空欄</option>${options.join('')}</select>`)
     })
-    return group('四格法術快捷欄', select('slots', p.slots, Object.keys(p.spells), SPELLS))
-      + group('三格被動術式', select('passives', p.passives, progress.passives, PASSIVES))
-      + (!progress.passives.length ? '<p class="panel-copy">在商店永久解鎖被動後即可配裝。</p>' : '')
+    const attackSpells = learned.filter(isAttackSpell)
+    const passiveId = p.passive?.id ?? ''
+    const passiveSpell = p.passive?.spell ?? ''
+    const passiveOptions = progress.passives.map(id => `<option value="${id}"${selected(passiveId === id)}>${PASSIVES[id].name}</option>`).join('')
+    const spellOptions = attackSpells.map(id => `<option value="${id}"${selected(passiveSpell === id)}>${SPELLS[id].name}</option>`).join('')
+    const passiveRows = [
+      row('<label for="passive-id">被動效果</label>',
+        `<select id="passive-id" data-passive-field="id"><option value=""${selected(!passiveId)}>未裝備</option>${passiveOptions}</select>`),
+      row('<label for="passive-spell">套用法術</label>',
+        `<select id="passive-spell" data-passive-field="spell"${disabled(!p.passive)}>${spellOptions}</select>`),
+    ]
+    const passiveNote = p.passive
+      ? `<p class="panel-copy">${PASSIVES[p.passive.id].name}：${PASSIVES[p.passive.id].detail}（目前套用至${SPELLS[p.passive.spell].name}）</p>`
+      : !progress.passives.length
+        ? '<p class="panel-copy">在商店購買一般被動後，即可指定套用到任一攻擊法術。</p>'
+        : '<p class="panel-copy">選擇已解鎖的一般被動，並指定要套用的攻擊法術。</p>'
+    return group('四格法術快捷欄', slotRows)
+      + group('一般被動（套用至指定攻擊法術）', passiveRows)
+      + passiveNote
   }
   if (panel === 'craft') {
     const materials = Object.entries(ELEMENTS).map(([id, def]) => `${def.name} ${progress.materials[id]}`).join(' · ')
     const recipes = Object.entries(SPELLS).map(([id, spell]) => {
+      const level = p.spells[id] ?? 0
       const ingredients = Object.entries(spell.recipe).map(([key, qty]) => `${ELEMENTS[key].name} ×${qty}`).join(' ＋ ')
-      const owned = id !== 'heal' && p.spells[id]
-      const effect = id === 'heal' ? `回復 ${24 + 8 * Math.max(0, (p.spells.heal ?? 1) - 1)} 點。再合成增加 8 點。` : `傷害 ${spell.damage}。 ${spell.detail}`
-      return row(`${icon(id)} <strong>${spell.name}</strong><small>${ingredients} · 魔力 ${spell.mana} · 冷卻 ${spell.cooldown} 秒</small><small>${effect}</small>`,
-        `<button data-craft="${id}" aria-label="合成${spell.name}"${disabled(!canCraft(progress, p, id))}>${owned ? '已持有' : id === 'heal' && p.spells.heal ? '強化' : '合成'}</button>`)
+      const badge = level > 0 ? `<span class="level-badge">Lv.${level}</span>` : ''
+      const effect = isAttackSpell(id)
+        ? `傷害 ${amount(spellDamage(id, level || 1))}${level > 0 ? `（下一級 ${amount(spellDamage(id, level + 1))}）` : ''}。${spell.detail}`
+        : `回復 ${(spell.healing ?? 24) + 8 * Math.max(0, (level || 1) - 1)} 點。每次強化增加 8 點。`
+      const action = level ? '強化' : '合成'
+      return row(`${icon(id)} <strong>${spell.name}</strong>${badge}<small>${ingredients} · 魔力 ${spell.mana} · 冷卻 ${spell.cooldown} 秒</small><small>${effect}</small>`,
+        `<button data-craft="${id}" aria-label="${action}${spell.name}"${disabled(!canCraft(progress, p, id))}>${action}</button>`)
     })
     return `<p class="panel-copy">素材　${materials}</p><div class="panel-list">${recipes.join('')}</div>`
   }
@@ -211,7 +277,45 @@ function panelBody(panel, snapshot, run, category, waiting) {
     return '<p class="panel-copy">Esc 與方向鍵為保留按鍵。選擇一個動作即可改鍵。</p>'
       + `<div class="panel-list">${rows.join('')}</div><button data-command="reset-keys">還原預設按鍵</button>`
   }
-  return `<p class="panel-copy">冒險每 10 秒自動保存，清波、換房、購物及離開時也會更新快照。</p>
+  if (panel === 'guide') {
+    const keys = progress.keys
+    const move = [keys.up, keys.left, keys.down, keys.right].map(labelKey).join(' / ')
+    const cast = [keys.spell1, keys.spell2, keys.spell3, keys.spell4].map(labelKey).join(' / ')
+    return `<section class="guide-section">
+      <h3>移動與施法</h3>
+      <ul>
+        <li>使用 <kbd>${move}</kbd>、方向鍵，或直接點擊地面移動。</li>
+        <li>面向目標後按下 <kbd>${cast}</kbd>（或點擊下方快捷欄）施放法術；按住可連續施放。</li>
+        <li>攻擊法術共用攻擊冷卻，療癒術擁有獨立冷卻，冷卻期間欄位下方會顯示金色進度條。</li>
+        <li>隨時按 <kbd>Esc</kbd> 開啟系統選單；開啟期間戰鬥會自動暫停。</li>
+      </ul>
+    </section>
+    <section class="guide-section">
+      <h3>初始地圖與整備</h3>
+      <ul>
+        <li>每次開始新冒險或戰敗回歸時，都會先回到安全的初始地圖。</li>
+        <li>可在系統選單中合成或強化法術、購買藥水與一般被動、調整快捷欄與被動套用法術，並設定升級自動配點。</li>
+        <li>準備完成後，走入右側黑洞即可正式進入五房十場的冒險。</li>
+      </ul>
+    </section>
+    <section class="guide-section">
+      <h3>戰鬥流程與守塔</h3>
+      <ul>
+        <li>冒險共有 5 個房間、合計 10 場戰鬥（每房 2 波敵人）；四種一般房型隨機洗牌。</li>
+        <li>清空前四間房後，房內會直接出現 3 顆一次性元素晶芽，走近即可拾取素材；接著從右側紫門前往下一房。</li>
+        <li>守塔房會隨機插入第 2、3 或 4 間，請在迎戰敵人的同時保護中央可承受 100 次命中的守護蛋。守住蛋可獲得替身與護盾並達成守護結局；若蛋破裂仍完成十場，則會進入蛋破裂結局。</li>
+      </ul>
+    </section>
+    <section class="guide-section">
+      <h3>死亡回歸與存檔</h3>
+      <ul>
+        <li>生命歸零時不會進入失敗畫面，而是立即回歸初始地圖重新整備。</li>
+        <li>金幣、元素素材、已購買的一般被動、融合配方、自動配點設定、按鍵與最高紀錄都會保留。</li>
+        <li>進度會每 10 秒自動保存，並於進入戰鬥、清波、換房、拾取、購物、改鍵、死亡回歸及切到背景時立即寫入。</li>
+      </ul>
+    </section>`
+  }
+  return `<p class="panel-copy">冒險每 10 秒自動保存，於初始地圖進入戰鬥、清波、換房、拾取、購物、改鍵、死亡回歸及切到背景皆會保存。</p>
     <div class="panel-list">${row('最近保存', savedAt === null ? '尚未成功保存' : new Date(savedAt).toLocaleString('zh-TW'))}
     ${row('最高完成場數', `${progress.best} / 10`)}</div>
     <button data-command="menu">儲存並返回主選單</button>`
@@ -235,10 +339,10 @@ export function renderPanel(panel, snapshot, run, category, waiting, message) {
   }
   const scrollTop = content.scrollTop
   const focused = document.activeElement
-  const previous = content.contains(focused) ? [...content.querySelectorAll('button, select')].indexOf(focused) : -1
+  const previous = content.contains(focused) ? [...content.querySelectorAll('button, select, input')].indexOf(focused) : -1
   content.innerHTML = panelBody(panel, snapshot, run, category, waiting)
   if (previous !== -1 && byId('management').open) {
-    const restored = content.querySelectorAll('button, select')[previous]
+    const restored = content.querySelectorAll('button, select, input')[previous]
     if (restored && !restored.disabled) restored.focus({ preventScroll: true })
     else byId('panel-nav').querySelector('[aria-current]').focus({ preventScroll: true })
   }
@@ -247,11 +351,7 @@ export function renderPanel(panel, snapshot, run, category, waiting, message) {
 }
 
 export function initSlots() {
-  for (const [id, point] of [['exit', EXIT], ['gather', GATHER_GATE], ['return', RETURN_GATE]]) {
-    const label = byId(id + '-label')
-    label.style.left = `${point.x / WIDTH * 100}%`
-    label.style.top = `${(point.y + 15) / HEIGHT * 100}%`
-  }
+  placeExitLabel(EXIT)
   for (let i = 0; i < 4; i++) {
     const button = document.createElement('button')
     button.className = 'spell-slot'

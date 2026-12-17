@@ -8,7 +8,7 @@ export const ELEMENTS = {
 
 export const SPELLS = {
   bolt: { name: '魔法彈', recipe: { metal: 1, water: 1 }, mana: 5, cooldown: .40, damage: 20, speed: 340, range: 260, color: '#a7fce0', detail: '直射魔力彈。' },
-  fireball: { name: '火球術', recipe: { fire: 2 }, mana: 10, cooldown: .75, damage: 32, speed: 265, range: 250, color: '#ff875b', detail: '以火球造成 32 點傷害。' },
+  fireball: { name: '火球術', recipe: { fire: 2 }, mana: 10, cooldown: .75, damage: 32, speed: 265, range: 250, color: '#ff875b', detail: '投射高威力火球。' },
   water: { name: '水彈', recipe: { water: 2 }, mana: 7, cooldown: .55, damage: 18, speed: 300, range: 245, color: '#77deff', detail: '命中後減速 25%，持續 1.5 秒。' },
   thorn: { name: '木刺', recipe: { wood: 2 }, mana: 8, cooldown: .65, damage: 22, speed: 365, range: 270, color: '#a8e773', detail: '最多貫穿兩名敵人。' },
   blade: { name: '金刃', recipe: { metal: 2 }, mana: 9, cooldown: .50, damage: 28, speed: 535, range: 310, color: '#ffde7c', detail: '速度最快的投射法術。' },
@@ -17,15 +17,10 @@ export const SPELLS = {
 }
 
 export const PASSIVES = {
-  orbit: { name: '迴旋', detail: '投射物環繞 3 秒，每 0.5 秒可再次命中同一敵人。' },
-  homing: { name: '追蹤', detail: '只追蹤施法時鎖定的敵人。' },
-  bounce: { name: '反彈', detail: '碰到牆或障礙時最多反彈兩次。' },
-  power: { name: '強效', detail: '法術傷害提高 20%。' },
-  split: { name: '裂變', detail: '增加兩發各造成 50% 傷害的側彈。' },
-  poison: { name: '毒性', detail: '每秒造成 3 點傷害，持續 3 秒。' },
-  haste: { name: '迅捷', detail: '法術冷卻減少 20%。' },
-  economy: { name: '節能', detail: '魔力消耗減少 20%。' },
-  armor: { name: '鐵壁', detail: '所受傷害減少 20%。' },
+  homing: { name: '追蹤', detail: '套用的攻擊法術只追蹤施法時鎖定的敵人。' },
+  orbit: { name: '迴旋', detail: '套用的攻擊法術環繞 3 秒，每 0.5 秒可再次命中同一敵人。' },
+  bounce: { name: '反彈', detail: '套用的攻擊法術命中敵人或牆壁時共用 5 次反彈。' },
+  split: { name: '裂變', detail: '套用的攻擊法術增加兩發各造成 50% 傷害的側彈。' },
 }
 
 export const STATS = {
@@ -40,11 +35,15 @@ export const STATS = {
 export const PASSIVE_PRICE = 1000
 export const POTIONS = [[.3, 10], [.6, 50], [1, 100]]
 export const BASE_DROP_CHANCE = .15
+export const SPELL_LEVEL_BONUS = .2
+export const GENERAL_BOUNCES = 5
+
+export const isAttackSpell = id => Object.hasOwn(SPELLS, id) && id !== 'heal'
+export const spellDamage = (id, level = 1) => SPELLS[id].damage * (1 + SPELL_LEVEL_BONUS * (level - 1))
 
 export function canCraft(progress, player, id) {
   const spell = Object.hasOwn(SPELLS, id) && SPELLS[id]
-  return spell && (id === 'heal' || !player.spells[id])
-    && Object.entries(spell.recipe).every(([element, count]) => progress.materials[element] >= count)
+  return spell && Object.entries(spell.recipe).every(([element, count]) => progress.materials[element] >= count)
 }
 
 export function craft(progress, player, id) {
@@ -71,5 +70,15 @@ export function buyPassive(progress, id) {
   if (!Object.hasOwn(PASSIVES, id) || progress.gold < PASSIVE_PRICE || progress.passives.includes(id)) return false
   progress.gold -= PASSIVE_PRICE
   progress.passives.push(id)
+  return true
+}
+
+export function equipPassive(progress, player, id, spell) {
+  if (!id) {
+    player.passive = null
+    return true
+  }
+  if (!progress.passives.includes(id) || !isAttackSpell(spell) || !Object.hasOwn(player.spells, spell)) return false
+  player.passive = { id, spell }
   return true
 }

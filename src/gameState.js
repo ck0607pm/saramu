@@ -1,14 +1,13 @@
 import { cast, updateProjectiles } from './combat.js'
 import { spawnEnemies, updateEnemies } from './enemies.js'
-import { activeRoom, DIST, ENTRANCE, EXIT, GATHER_GATE, isFree, NORMAL_ROOMS, RETURN_GATE, ROOMS, slide, waypoint } from './map.js'
+import { activeRoom, DIST, ENTRANCE, EXIT, HUB_PORTAL, isFree, NORMAL_ROOMS, pickSproutSpots, slide, waypoint } from './map.js'
 import { createPlayer, earnXp, grantDecoy, moveSpeed, PLAYER_RADIUS, revive, tickPlayer } from './player.js'
-import { addMaterial, BASE_DROP_CHANCE, ELEMENTS } from './skills.js'
+import { addMaterial, BASE_DROP_CHANCE, ELEMENTS, STATS } from './skills.js'
 
 const elementIds = Object.keys(ELEMENTS)
-const grovePoints = [{ x: 136, y: 102 }, { x: 237, y: 188 }, { x: 370, y: 121 }]
 export const STEP = 1 / 60
 export const INTERMISSION = 1.5
-const GATE_RADIUS = 12
+export const GATE_RADIUS = 12
 const randomElement = random => elementIds[Math.floor(random() * elementIds.length)]
 
 function startWave(run, room) {
@@ -20,11 +19,18 @@ function startWave(run, room) {
 function enterRoom(run) {
   Object.assign(run.player, ENTRANCE, { fx: 1, fy: 0, moving: false })
   run.projectiles = []
-  run.grove = null
-  run.safe = false
+  run.sprouts = null
   const room = activeRoom(run)
   run.egg = room.id === 'tower' ? { hits: 0, flash: 0 } : null
   startWave(run, room)
+}
+
+export function enterBattle(run, events = null) {
+  run.roomIndex = 0
+  run.wave = 1
+  run.phase = 'combat'
+  enterRoom(run)
+  if (events) events.push({ kind: 'enter', text: activeRoom(run).name })
 }
 
 export function newAdventure(random = Math.random) {
@@ -34,13 +40,11 @@ export function newAdventure(random = Math.random) {
     ;[route[i], route[j]] = [route[j], route[i]]
   }
   route.splice(1 + Math.floor(random() * 3), 0, 'tower')
-  const run = {
-    route, roomIndex: 0, wave: 1, completed: 0, time: 0, player: createPlayer(),
-    phase: 'combat', delay: 0, enemies: [], projectiles: [],
-    safe: false, grove: null, egg: null, result: null,
+  return {
+    route, roomIndex: 0, wave: 0, completed: 0, time: 0, player: createPlayer(),
+    phase: 'hub', delay: 0, enemies: [], projectiles: [],
+    sprouts: null, egg: null, towerOutcome: null, result: null, ending: null,
   }
-  enterRoom(run)
-  return run
 }
 
 function movePlayer(run, room, input, dt) {
@@ -69,36 +73,12 @@ function movePlayer(run, room, input, dt) {
 }
 
 function pickMaterials(run, progress, events) {
-  for (const point of run.grove.points) {
+  for (const point of run.sprouts) {
     if (point.taken || DIST(run.player, point) > 13) continue
     point.taken = true
     addMaterial(progress, point.element)
     events.push({ kind: 'gather', ...point, color: ELEMENTS[point.element].color })
   }
-}
-
-function useGate(run, input, events) {
-  const p = run.player
-  if (run.safe) {
-    if (DIST(p, RETURN_GATE) > GATE_RADIUS) return
-    run.safe = false
-    Object.assign(p, { x: GATHER_GATE.x + 18, y: GATHER_GATE.y })
-    events.push({ kind: 'room', text: ROOMS[run.route[run.roomIndex]].name })
-  } else if (DIST(p, EXIT) <= GATE_RADIUS) {
-    run.roomIndex++
-    run.wave++
-    enterRoom(run)
-    events.push({ kind: 'room', text: activeRoom(run).name })
-  } else if (!run.grove.visited && DIST(p, GATHER_GATE) <= GATE_RADIUS) {
-    run.grove.visited = true
-    run.safe = true
-    Object.assign(p, { x: 66, y: RETURN_GATE.y })
-    events.push({ kind: 'room', text: ROOMS.grove.name })
-  } else {
-    return
-  }
-  run.projectiles = []
-  input.destination = null
 }
 
 export function stepAdventure(run, progress, input, random = Math.random, dt = STEP) {
@@ -111,6 +91,14 @@ export function stepAdventure(run, progress, input, random = Math.random, dt = S
   for (const slot of input.slots ?? []) cast(run, room, slot, events)
 
   if (run.egg) run.egg.flash = Math.max(0, run.egg.flash - dt)
+  if (run.phase === 'hub') {
+    updateProjectiles(run, room, dt, events)
+    if (DIST(run.player, HUB_PORTAL) <= GATE_RADIUS) {
+      input.destination = null
+      enterBattle(run, events)
+    }
+    return events
+  }
   if (run.phase === 'combat') {
     const eggIntact = run.egg && run.egg.hits < 100
     // Enemies can land an attack during the same step as the last projectile.
@@ -120,23 +108,33 @@ export function stepAdventure(run, progress, input, random = Math.random, dt = S
       events.push({ kind: 'hurt', x: run.player.x, y: run.player.y, color: '#ff9693' })
     }
     updateProjectiles(run, room, dt, events)
-    if (eggIntact && run.egg.hits === 100) events.push({ kind: 'egg', text: '蛋已破裂，敵人轉向你' })
+    if (eggIntact && run.egg.hits === 100) {
+      run.towerOutcome = 'broken'
+      events.push({ kind: 'egg', text: '蛋已破裂，敵人轉向你' })
+    }
     run.enemies = run.enemies.filter(enemy => {
       if (enemy.hp > 0) return true
-      const level = run.player.level
-      earnXp(run.player, 8)
+      const { gained, allocated } = earnXp(run.player, 8, progress.autoAllocate)
       progress.gold += 10
       if (random() < BASE_DROP_CHANCE + .03 * run.player.stats.luck) addMaterial(progress, randomElement(random))
       events.push({ kind: 'kill', x: enemy.x, y: enemy.y, color: '#ffc0a0' })
-      if (run.player.level !== level) events.push({ kind: 'level', text: '升級，獲得 1 點能力點數' })
+      if (gained > 0) {
+        events.push({
+          kind: 'level',
+          text: allocated.length
+            ? `升級，自動配點 ${allocated.map(id => `${STATS[id][0]} +1`).join('、')}`
+            : `升級，獲得 ${gained} 點能力點數`,
+        })
+      }
       return false
     })
 
     if (run.player.hp <= 0) {
       if (revive(run.player)) events.push({ kind: 'revive', text: '替身消耗，已原地復活', x: run.player.x, y: run.player.y, color: '#d2a4ff' })
       else {
-        run.result = 'defeat'
-        return [...events, { kind: 'result', outcome: run.result }]
+        Object.assign(run, newAdventure(random))
+        input.destination = null
+        return [...events, { kind: 'death', text: '生命歸零，已回歸初始地圖' }]
       }
     }
     if (run.enemies.length) return events
@@ -148,19 +146,25 @@ export function stepAdventure(run, progress, input, random = Math.random, dt = S
     addMaterial(progress, randomElement(random))
     if (run.wave === 10) {
       run.result = 'victory'
-      events.push({ kind: 'result', outcome: run.result })
+      run.ending = run.towerOutcome === 'broken' ? 'broken' : 'guardian'
+      events.push({ kind: 'result', outcome: 'victory', ending: run.ending })
     } else if (run.wave % 2) {
       run.phase = 'intermission'
       run.delay = INTERMISSION
       events.push({ kind: 'wave', text: '第一波清除，準備第二波' })
     } else {
       run.phase = 'cleared'
-      run.grove = { visited: false, points: grovePoints.map(point => ({ ...point, element: randomElement(random), taken: false })) }
-      if (run.egg && run.egg.hits < 100) {
-        grantDecoy(run.player)
-        events.push({ kind: 'reward', text: '守塔成功，獲得替身與護盾' })
+      run.sprouts = pickSproutSpots(room, run.player, 3).map(point => ({ ...point, element: randomElement(random), taken: false }))
+      if (run.egg) {
+        if (run.egg.hits < 100) {
+          run.towerOutcome = 'survived'
+          grantDecoy(run.player)
+          events.push({ kind: 'reward', text: '守塔成功，獲得替身與護盾' })
+        } else {
+          run.towerOutcome = 'broken'
+        }
       }
-      events.push({ kind: 'clear', text: '房間已清除，出口已開啟' })
+      events.push({ kind: 'clear', text: '房間已清除，晶芽與出口已出現' })
     }
     return events
   }
@@ -174,8 +178,15 @@ export function stepAdventure(run, progress, input, random = Math.random, dt = S
       events.push({ kind: 'wave', text: '第二波開始' })
     }
   } else {
-    if (run.safe) pickMaterials(run, progress, events)
-    useGate(run, input, events)
+    pickMaterials(run, progress, events)
+    if (DIST(run.player, EXIT) <= GATE_RADIUS) {
+      run.roomIndex++
+      run.wave++
+      run.phase = 'combat'
+      enterRoom(run)
+      input.destination = null
+      events.push({ kind: 'room', text: activeRoom(run).name })
+    }
   }
   return events
 }

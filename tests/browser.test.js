@@ -5,8 +5,9 @@ import { extname, resolve, sep } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium, firefox, webkit } from 'playwright'
 import { stepAdventure } from '../src/gameState.js'
-import { EGG, EXIT, GATHER_GATE, RETURN_GATE } from '../src/map.js'
-import { SAVE_KEY } from '../src/storage.js'
+import { EGG, EXIT, HUB_PORTAL, HUB_SPAWN } from '../src/map.js'
+import { equipPassive } from '../src/skills.js'
+import { SAVE_KEY, VERSION } from '../src/storage.js'
 import { denseWaveTen, fixture } from './scenes.js'
 
 const root = resolve(import.meta.dirname, '..')
@@ -49,13 +50,42 @@ const errorsIn = page => {
   return errors
 }
 
+async function clickField(page, point) {
+  const field = await page.locator('#dungeon').boundingBox()
+  await page.mouse.click(field.x + field.width * point.x / 480, field.y + field.height * point.y / 270)
+}
+
 async function putSave(page, snapshot) {
   await page.evaluate(([key, snapshot]) => localStorage.setItem(key, JSON.stringify(snapshot)), [SAVE_KEY, snapshot])
   await page.reload()
 }
 
+function readLayoutBoxes() {
+  const rect = el => {
+    const r = el.getBoundingClientRect()
+    return [r.x, r.y, r.width, r.height]
+  }
+  return {
+    header: rect(document.querySelector('.play-header')),
+    hud: rect(document.querySelector('.play-hud')),
+    dungeon: rect(document.querySelector('#dungeon')),
+    slots: [...document.querySelectorAll('.spell-slot')].map(rect),
+  }
+}
+
+function assertSameBoxes(expected, actual, label) {
+  const compare = (a, b, name) => {
+    for (let i = 0; i < 4; i++) {
+      assert.ok(Math.abs(a[i] - b[i]) <= .5, `${label} ${name}[${i}] shifted from ${a[i]} to ${b[i]}`)
+    }
+  }
+  for (const key of ['header', 'hud', 'dungeon']) compare(expected[key], actual[key], key)
+  assert.equal(actual.slots.length, expected.slots.length, `${label} slot count`)
+  for (let i = 0; i < expected.slots.length; i++) compare(expected.slots[i], actual.slots[i], `slot ${i}`)
+}
+
 for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
-  test(`${name} desktop menu, pause, refresh, multi-tab ownership and settlement`, { timeout: 75_000 }, async () => {
+  test(`${name} desktop menu, hub, pause, refresh, multi-tab ownership and settlement`, { timeout: 90_000 }, async () => {
     const browser = await engine.launch()
     try {
       const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' })
@@ -63,20 +93,51 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
       const errors = errorsIn(page)
       await page.goto(url)
       await see(page, '#game-title')
+      assert.match(await page.locator('#new-game').innerText(), /前往初始地圖/)
       assert.equal(await page.locator('#continue-game').isDisabled(), true)
       await click(page, 'new-game')
       await see(page, '#dungeon')
       assert.equal(await page.locator('#dungeon').evaluate(canvas => canvas.getContext('2d').imageSmoothingEnabled), false)
       const bounds = await page.locator('#dungeon').boundingBox()
       assert.ok(bounds.width > 960)
-      await page.mouse.click(bounds.x + bounds.width * 87 / 480, bounds.y + bounds.height * 136 / 270)
+      assert.equal(await page.locator('#room-name').innerText(), '初始地圖')
+      assert.equal(await page.locator('#room-count').innerText(), '整備空間')
+      assert.equal(await page.locator('#wave').innerText(), '準備階段')
+      assert.match(await page.locator('#wave-status').innerText(), /穿過右側黑洞/)
+      await see(page, '#exit-label')
+      assert.equal(await page.locator('#exit-label').innerText(), '開始冒險')
+      assert.equal(await page.locator('#gather-label').count(), 0)
+      assert.equal(await page.locator('#return-label').count(), 0)
+      assert.ok(await page.locator('#battle-guide').isHidden())
+      assert.match(await page.locator('#pause').innerText(), /系統/)
+      assert.equal(await page.locator('#shield-row').getAttribute('data-inactive'), 'true')
+
+      await clickField(page, { x: HUB_SPAWN.x + 39, y: HUB_SPAWN.y })
       await page.waitForFunction(() => document.activeElement.id === 'dungeon')
       await page.keyboard.press('1')
+      const cooldown = await (await page.waitForFunction(() => {
+        const slot = document.querySelector('[data-cast="0"][data-state="cooldown"]')
+        const bar = slot?.querySelector('progress.cooldown-bar')
+        const state = slot?.querySelector('.slot-state')
+        if (!slot || !bar || !(bar.value > 0) || !state) return null
+        const barStyle = getComputedStyle(bar)
+        const stateStyle = getComputedStyle(state)
+        return {
+          value: bar.value,
+          max: bar.max,
+          barVisible: !bar.hidden && barStyle.display !== 'none' && barStyle.visibility !== 'hidden',
+          text: state.textContent,
+          stateHidden: state.hidden || stateStyle.display === 'none' || stateStyle.visibility === 'hidden',
+        }
+      })).jsonValue()
+      assert.ok(cooldown.value > 0 && cooldown.max > 0 && cooldown.barVisible, JSON.stringify(cooldown))
+      assert.equal(cooldown.text, '')
+      assert.equal(cooldown.stateHidden, true)
       await page.waitForFunction(() => Number(document.querySelector('#mana-bar').value) < 60)
-      await page.waitForTimeout(450)
+      await page.waitForTimeout(500)
       await page.keyboard.press('m')
       await see(page, '#management[open]')
-      assert.equal(await page.locator('#panel-title').innerText(), '自動存檔')
+      assert.equal(await page.locator('#panel-title').innerText(), '系統 · 自動存檔')
       const pausedMana = await page.locator('#mana-bar').getAttribute('value')
       await page.keyboard.down('ArrowLeft')
       await page.waitForTimeout(170)
@@ -88,6 +149,7 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
 
       await page.keyboard.press('Escape')
       await see(page, '#management[open]')
+      assert.equal(await page.locator('#panel-title').innerText(), '系統 · 能力')
       assert.equal(await page.evaluate(() => document.activeElement.id), 'resume')
       await page.locator('#pause').evaluate(button => button.focus())
       assert.equal(await page.evaluate(() => document.activeElement.id), 'resume')
@@ -95,6 +157,13 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
       const tab = name === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
       for (let i = 0; i < 3; i++) await page.keyboard.press(tab)
       assert.ok(await page.evaluate(() => document.querySelector('#management').contains(document.activeElement)))
+
+      const guideTab = page.locator('#panel-nav [data-panel="guide"]')
+      assert.equal(await guideTab.innerText(), '新手說明')
+      await guideTab.click()
+      assert.equal(await page.locator('#panel-title').innerText(), '系統 · 新手說明')
+      assert.equal(await page.locator('#panel-content .guide-section').count(), 4)
+
       await page.locator('#panel-nav [data-panel="keys"]').click()
       await page.locator('[data-bind="up"]').click()
       await page.keyboard.press('ArrowUp')
@@ -104,9 +173,11 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
       await page.keyboard.press('u')
       await textIs(page, '#panel-status', '已更新向上鍵')
       const firstSave = await saved(page)
+      assert.equal(firstSave.version, VERSION)
       assert.equal(firstSave.progress.keys.up, 'KeyU')
-      assert.ok(Math.abs(firstSave.adventure.player.x - 87) < 1)
-      assert.ok(Math.abs(firstSave.adventure.player.y - 136) < 1)
+      assert.equal(firstSave.adventure.phase, 'hub')
+      assert.ok(Math.abs(firstSave.adventure.player.x - (HUB_SPAWN.x + 39)) < 1)
+      assert.ok(Math.abs(firstSave.adventure.player.y - HUB_SPAWN.y) < 1)
 
       const other = await context.newPage()
       await other.goto(url)
@@ -117,8 +188,13 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
       await page.reload()
       await click(page, 'continue-game')
       await see(page, '#dungeon')
-      assert.match(await page.locator('#wave').innerText(), /第 1 \/ 10 場/)
+      assert.equal(await page.locator('#wave').innerText(), '準備階段')
       assert.equal((await saved(page)).progress.keys.up, 'KeyU')
+
+      await clickField(page, HUB_PORTAL)
+      await textIs(page, '#wave', '第 1 / 10 場')
+      await textIs(page, '#room-count', '房間 1 / 5')
+      await hide(page, '#exit-label')
 
       await page.keyboard.press('m')
       await page.locator('[data-command="menu"]').click()
@@ -145,8 +221,9 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
       await see(page, '#dungeon')
       const replacement = await saved(page)
       assert.equal(replacement.progress.keys.up, 'KeyU')
-      assert.equal(replacement.adventure.player.x, 48)
-      assert.equal(replacement.adventure.wave, 1)
+      assert.equal(replacement.adventure.phase, 'hub')
+      assert.equal(replacement.adventure.player.x, HUB_SPAWN.x)
+      assert.equal(replacement.adventure.wave, 0)
       await page.keyboard.press('m')
       await page.locator('[data-command="menu"]').click()
       await see(page, '#menu')
@@ -156,33 +233,81 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
       await click(page, 'continue-game')
       await textIs(page, '#room-name', '守塔房')
       await textIs(page, '#egg-text', '100 / 100')
-      assert.deepEqual((await saved(page)).progress, legacy.progress)
       await page.keyboard.press('m')
       await page.locator('[data-command="menu"]').click()
       await see(page, '#menu')
+      const migrated = await saved(page)
+      assert.equal(migrated.version, VERSION)
+      assert.equal(migrated.progress.gold, legacy.progress.gold)
+      assert.equal(migrated.progress.best, legacy.progress.best)
+      assert.deepEqual(migrated.progress.materials, legacy.progress.materials)
+      assert.deepEqual(migrated.progress.keys, legacy.progress.keys)
+      assert.deepEqual(migrated.progress.passives, [])
+      assert.equal(migrated.adventure.roomIndex, 1)
+      assert.equal(migrated.adventure.egg.hits, 0)
+      assert.equal(migrated.adventure.player.passive, null)
+      assert.equal(Object.hasOwn(migrated.adventure.player, 'passives'), false)
+
+      const legacyWithPassives = structuredClone(legacy)
+      legacyWithPassives.progress.passives = ['power', 'split']
+      legacyWithPassives.adventure.player.passives = ['split', null, null]
+      await putSave(page, legacyWithPassives)
+      await click(page, 'continue-game')
+      await see(page, '#dungeon')
+      await page.keyboard.press('m')
+      await page.locator('[data-command="menu"]').click()
+      await see(page, '#menu')
+      const dropped = await saved(page)
+      assert.deepEqual(dropped.progress.passives, [])
+      assert.equal(dropped.adventure.player.passive, null)
 
       const final = fixture(10)
-      const enemy = final.adventure.enemies[0]
-      final.adventure.enemies = [{ ...enemy, hp: 1, x: 88, y: 136 }]
+      final.adventure.enemies = [{ ...final.adventure.enemies[0], hp: 1, x: 88, y: 136 }]
       await putSave(page, final)
       await click(page, 'continue-game')
       await see(page, '#dungeon')
       await page.keyboard.press('1')
       await see(page, '#results')
-      assert.equal(await page.locator('#result-title').innerText(), '冒險勝利')
+      assert.equal(await page.locator('#result-title').innerText(), '守護結局')
       assert.equal(await page.locator('#result-best').innerText(), '10 / 10')
       assert.equal((await saved(page)).adventure, null)
       await click(page, 'return-menu')
       assert.equal(await page.locator('#menu-best').innerText(), '10 / 10')
 
+      const brokenFinal = fixture(10)
+      brokenFinal.adventure.towerOutcome = 'broken'
+      brokenFinal.adventure.enemies = [{ ...brokenFinal.adventure.enemies[0], hp: 1, x: 88, y: 136 }]
+      await putSave(page, brokenFinal)
+      await click(page, 'continue-game')
+      await see(page, '#dungeon')
+      await page.keyboard.press('1')
+      await see(page, '#results')
+      assert.equal(await page.locator('#result-title').innerText(), '蛋破裂結局')
+      assert.equal((await saved(page)).adventure, null)
+      await click(page, 'return-menu')
+
       const doomed = fixture(1)
+      doomed.progress.gold = 345
+      doomed.progress.best = 7
       doomed.adventure.player.hp = 1
       Object.assign(doomed.adventure.enemies[0], { x: 59, y: 136 })
       await putSave(page, doomed)
       await click(page, 'continue-game')
-      await see(page, '#results')
-      assert.equal(await page.locator('#result-title').innerText(), '冒險失敗')
-      assert.equal((await saved(page)).adventure, null)
+      await textIs(page, '#room-name', '初始地圖')
+      await see(page, '#dungeon')
+      assert.ok(await page.locator('#results').isHidden())
+      await textIs(page, '#wave', '準備階段')
+      await page.waitForFunction(key => JSON.parse(localStorage.getItem(key))?.adventure?.phase === 'hub', SAVE_KEY)
+      const afterDeath = await saved(page)
+      assert.equal(afterDeath.version, VERSION)
+      assert.equal(afterDeath.adventure.phase, 'hub')
+      assert.equal(afterDeath.adventure.wave, 0)
+      assert.equal(afterDeath.adventure.player.x, HUB_SPAWN.x)
+      assert.equal(afterDeath.progress.gold, 345)
+      assert.equal(afterDeath.progress.best, 7)
+      await page.keyboard.press('m')
+      await page.locator('[data-command="menu"]').click()
+      await see(page, '#menu')
       assert.deepEqual(errors, [])
     } finally {
       await browser.close()
@@ -285,9 +410,9 @@ test('Chromium can clear all ten waves through the browser controls', { timeout:
       }
       let tower
       advanceAdventure()
-      for (let i = 0; i < 20000; i++) {
+      for (let i = 0; i < 22000; i++) {
         const { run, progress } = observeAdventure()
-        if (run.result) return { status: run.result, completed: run.completed, tower, seconds: run.time }
+        if (run.result) return { status: run.result, ending: run.ending, completed: run.completed, tower, seconds: run.time }
         if (run.egg && run.phase === 'cleared') tower ??= run.egg.hits
         if (run.player.points) {
           releaseMovement()
@@ -326,10 +451,129 @@ test('Chromium can clear all ten waves through the browser controls', { timeout:
       return { status: 'timeout', completed: observeAdventure().run.completed }
     })
     assert.equal(result.status, 'victory', JSON.stringify(result))
+    assert.equal(result.ending, 'guardian')
     assert.equal(result.completed, 10)
     assert.ok(result.tower < 100)
     await see(page, '#results')
+    assert.equal(await page.locator('#result-title').innerText(), '守護結局')
     assert.equal((await saved(page)).progress.best, 10)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+test('auto-allocate, single passive binding and layout stability', async () => {
+  const browser = await chromium.launch()
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' })
+    const page = await context.newPage()
+    const errors = errorsIn(page)
+    await page.goto(url)
+
+    const hub = fixture(0)
+    hub.progress.gold = 1500
+    await putSave(page, hub)
+    await click(page, 'continue-game')
+    await see(page, '#dungeon')
+    await click(page, 'pause')
+    await see(page, '#management[open]')
+    assert.equal(await page.locator('[data-auto-toggle]').isDisabled(), true)
+    await page.locator('[data-auto-add="strength"]').click()
+    await page.locator('[data-auto-add="spirit"]').click()
+    assert.deepEqual((await saved(page)).progress.autoAllocate.order, ['strength', 'spirit'])
+    await page.locator('[data-auto-toggle]').check()
+    assert.equal((await saved(page)).progress.autoAllocate.enabled, true)
+    await page.locator('[data-auto-move="spirit"][data-dir="-1"]').click()
+    assert.deepEqual((await saved(page)).progress.autoAllocate.order, ['spirit', 'strength'])
+
+    await page.locator('#panel-nav [data-panel="shop"]').click()
+    await page.locator('[data-category="passives"]').click()
+    await page.locator('[data-buy="split"]').click()
+    assert.deepEqual((await saved(page)).progress.passives, ['split'])
+    assert.equal((await saved(page)).progress.gold, 500)
+
+    await page.locator('#panel-nav [data-panel="equipment"]').click()
+    await page.locator('[data-passive-field="id"]').selectOption('split')
+    await page.locator('[data-passive-field="spell"]').selectOption('bolt')
+    assert.deepEqual((await saved(page)).adventure.player.passive, { id: 'split', spell: 'bolt' })
+
+    await page.reload()
+    await click(page, 'continue-game')
+    await click(page, 'pause')
+    const persisted = await saved(page)
+    assert.deepEqual(persisted.progress.autoAllocate, { enabled: true, order: ['spirit', 'strength'], index: 0 })
+    assert.deepEqual(persisted.adventure.player.passive, { id: 'split', spell: 'bolt' })
+    await page.locator('[data-auto-remove="strength"]').click()
+    assert.deepEqual((await saved(page)).progress.autoAllocate.order, ['spirit'])
+    await page.locator('#panel-nav [data-panel="equipment"]').click()
+    assert.equal(await page.locator('[data-passive-field="id"]').inputValue(), 'split')
+    assert.equal(await page.locator('[data-passive-field="spell"]').inputValue(), 'bolt')
+    await page.locator('#panel-nav [data-panel="save"]').click()
+    await page.locator('[data-command="menu"]').click()
+
+    await putSave(page, fixture(1))
+    await click(page, 'continue-game')
+    await see(page, '#viewport #battle-guide')
+    const inactiveShield = await page.locator('#shield-row').evaluate(el => ({
+      inactive: el.dataset.inactive,
+      visibility: getComputedStyle(el).visibility,
+      height: el.getBoundingClientRect().height,
+    }))
+    assert.equal(inactiveShield.inactive, 'true')
+    assert.equal(inactiveShield.visibility, 'hidden')
+    assert.ok(inactiveShield.height > 0)
+
+    const baseline = await page.evaluate(readLayoutBoxes)
+    await page.keyboard.down('KeyD')
+    await page.waitForFunction(() => !document.querySelector('#battle-guide').textContent.includes('移動'))
+    await page.keyboard.up('KeyD')
+    await page.keyboard.down('Digit1')
+    const duringCooldown = await (await page.waitForFunction(() => {
+      const slot = document.querySelector('[data-cast="0"][data-state="cooldown"]')
+      const guide = document.querySelector('#battle-guide')
+      if (!slot || !guide?.hidden) return null
+      const rect = el => {
+        const r = el.getBoundingClientRect()
+        return [r.x, r.y, r.width, r.height]
+      }
+      return {
+        header: rect(document.querySelector('.play-header')),
+        hud: rect(document.querySelector('.play-hud')),
+        dungeon: rect(document.querySelector('#dungeon')),
+        slots: [...document.querySelectorAll('.spell-slot')].map(rect),
+      }
+    })).jsonValue()
+    await page.keyboard.up('Digit1')
+    assertSameBoxes(baseline, duringCooldown, 'cooldown + guide dismissed')
+    await page.waitForSelector('[data-cast="0"][data-state="ready"]')
+    assertSameBoxes(baseline, await page.evaluate(readLayoutBoxes), 'after cooldown')
+
+    await page.keyboard.press('m')
+    await page.locator('[data-command="menu"]').click()
+    const shielded = fixture(1)
+    shielded.adventure.player.decoy = true
+    shielded.adventure.player.shield = 80
+    await putSave(page, shielded)
+    await click(page, 'continue-game')
+    await see(page, '#dungeon')
+    const activeShield = await page.locator('#shield-row').evaluate(el => ({
+      inactive: el.dataset.inactive,
+      visibility: getComputedStyle(el).visibility,
+    }))
+    assert.deepEqual(activeShield, { inactive: 'false', visibility: 'visible' })
+    assertSameBoxes(baseline, await page.evaluate(readLayoutBoxes), 'shield row active')
+
+    await click(page, 'pause')
+    await see(page, '#management[open]')
+    for (const tab of ['pause', 'equipment', 'craft', 'shop', 'keys', 'guide', 'save']) {
+      await page.locator(`#panel-nav [data-panel="${tab}"]`).click()
+      await page.waitForFunction(
+        id => document.querySelector(`#panel-nav [data-panel="${id}"]`)?.getAttribute('aria-current') === 'page',
+        tab,
+      )
+      assertSameBoxes(baseline, await page.evaluate(readLayoutBoxes), `panel ${tab}`)
+    }
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
@@ -404,10 +648,11 @@ test('shop previews, consecutive purchases and keyboard categories survive scrol
     assert.equal(await page.locator('#panel-content').evaluate(el => el.scrollTop), position)
     assert.equal(await category.getAttribute('aria-pressed'), 'true')
     await textIs(page, '#shop-balance', '持有 6 金幣')
-    await page.locator('[data-category="passives"]').click()
-    const content = page.locator('#panel-content')
-    await content.evaluate(el => { el.scrollTop = el.scrollHeight })
-    assert.ok(await content.evaluate(el => el.scrollTop > 0))
+    const passives = page.locator('[data-category="passives"]')
+    await passives.click()
+    assert.equal(await passives.getAttribute('aria-pressed'), 'true')
+    assert.equal(await page.locator('#panel-content [data-buy]').count(), 4)
+    assert.equal(await page.locator('#panel-content').evaluate(el => el.scrollTop), 0)
     await click(page, 'resume')
     await shop.click()
     assert.equal(await page.locator('[data-category="recovery"]').getAttribute('aria-pressed'), 'true')
@@ -535,8 +780,8 @@ test('first-room hints, held casting and audio follow input, preferences and vis
     await page.locator('[data-command="menu"]').click()
     await see(page, '#menu')
     const dense = fixture(1)
-    dense.progress.passives = ['split', 'orbit']
-    dense.adventure.player.passives = ['split', 'orbit', null]
+    dense.progress.passives = ['split']
+    equipPassive(dense.progress, dense.adventure.player, 'split', 'bolt')
     for (const [i, enemy] of dense.adventure.enemies.entries()) {
       Object.assign(enemy, { x: 70 + i * 2, y: 136, hp: 250, maxHp: 250, speed: 0 })
     }
@@ -552,7 +797,7 @@ test('first-room hints, held casting and audio follow input, preferences and vis
   }
 })
 
-test('muted tower outcomes and gate labels lead to gathering, return and the next room', async () => {
+test('muted tower outcomes, in-room gathering and gate labels lead to the next room', async () => {
   const browser = await chromium.launch()
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' })
@@ -568,21 +813,22 @@ test('muted tower outcomes and gate labels lead to gathering, return and the nex
     await page.keyboard.press('1')
     await textIs(page, '#egg-text', '守塔成功')
     await see(page, '#exit-label')
-    await see(page, '#gather-label')
-    const walk = async point => {
-      const field = await page.locator('#dungeon').boundingBox()
-      await page.mouse.click(field.x + point.x / 480 * field.width, field.y + point.y / 270 * field.height)
-    }
-    await walk(GATHER_GATE)
-    await see(page, '#return-label')
-    await hide(page, '#exit-label')
-    await textIs(page, '#room-name', '元素採集區')
-    await walk({ x: 136, y: 102 })
-    await page.waitForFunction(key => JSON.parse(localStorage.getItem(key)).adventure.grove.points[0].taken, SAVE_KEY)
-    await walk(RETURN_GATE)
+    assert.equal(await page.locator('#gather-label').count(), 0)
+    assert.equal(await page.locator('#return-label').count(), 0)
+
+    const { adventure } = await saved(page)
+    assert.equal(adventure.sprouts.length, 3)
+    const nearestIndex = adventure.sprouts.reduce((best, point, i, list) =>
+      Math.hypot(point.x - adventure.player.x, point.y - adventure.player.y)
+        < Math.hypot(list[best].x - adventure.player.x, list[best].y - adventure.player.y) ? i : best, 0)
+    await clickField(page, adventure.sprouts[nearestIndex])
+    await page.waitForFunction(
+      ([key, index]) => JSON.parse(localStorage.getItem(key))?.adventure?.sprouts?.[index]?.taken === true,
+      [SAVE_KEY, nearestIndex],
+    )
+    assert.equal(await page.locator('#room-name').innerText(), '守塔房')
     await see(page, '#exit-label')
-    await hide(page, '#gather-label')
-    await walk(EXIT)
+    await clickField(page, EXIT)
     await textIs(page, '#room-count', '房間 3')
     await hide(page, '#exit-label')
 
@@ -596,12 +842,13 @@ test('muted tower outcomes and gate labels lead to gathering, return and the nex
     await click(page, 'continue-game')
     await textIs(page, '#egg-text', '蛋已破裂')
     assert.equal(await page.locator('#egg-health').evaluate(el => el.value), 0)
+    assert.equal((await saved(page)).adventure.towerOutcome, 'broken')
   } finally {
     await browser.close()
   }
 })
 
-test('capture menu, first battle, tower, pause and dense wave ten at desktop scales', {
+test('capture menu, hub, first battle, tower, pause, dense wave ten and endings at viewport scales', {
   skip: !process.env.CAPTURE_SCREENSHOTS, timeout: 120_000,
 }, async () => {
   const browser = await chromium.launch()
@@ -616,7 +863,7 @@ test('capture menu, first battle, tower, pause and dense wave ten at desktop sca
       const menuBottom = await page.locator('.menu-footer').boundingBox()
       assert.ok(menuBottom.y + menuBottom.height <= height + 1)
       await capture('menu')
-      const cases = [['battle', 1], ['tower', 3], ['cleared', 2], ['wave-ten', 10]]
+      const cases = [['hub', 0], ['battle', 1], ['tower', 3], ['cleared', 2], ['wave-ten', 10]]
       for (const [name, wave] of cases) {
         const snapshot = wave === 10 ? denseWaveTen() : fixture(wave)
         if (name === 'cleared') {
@@ -651,22 +898,25 @@ test('capture menu, first battle, tower, pause and dense wave ten at desktop sca
       await see(page, '#dungeon')
       await page.keyboard.press('1')
       await see(page, '#results')
-      assert.equal(await page.locator('#result-title').innerText(), '冒險勝利')
+      assert.equal(await page.locator('#result-title').innerText(), '守護結局')
       for (const id of ['result-title', 'return-menu']) {
         const box = await page.locator('#' + id).boundingBox()
         assert.ok(box.y >= 0 && box.y + box.height <= height)
       }
       await capture('victory')
       await click(page, 'return-menu')
-      const defeat = fixture(1)
-      defeat.adventure.player.hp = 1
-      Object.assign(defeat.adventure.enemies[0], { x: 59, y: 136 })
-      await putSave(page, defeat)
+      const doomed = fixture(1)
+      doomed.adventure.player.hp = 1
+      Object.assign(doomed.adventure.enemies[0], { x: 59, y: 136 })
+      await putSave(page, doomed)
       await click(page, 'continue-game')
-      await see(page, '#results')
-      assert.equal(await page.locator('#result-title').innerText(), '冒險失敗')
-      await capture('defeat')
-      await click(page, 'return-menu')
+      await textIs(page, '#room-name', '初始地圖')
+      assert.ok(await page.locator('#results').isHidden())
+      const hud = await page.locator('.play-hud').boundingBox()
+      assert.ok(hud.y + hud.height <= height, `${width}×${height} at ${dpr}×, hub-return: HUD ends at ${hud.y + hud.height}`)
+      await capture('hub-return')
+      await page.keyboard.press('m')
+      await page.locator('[data-command="menu"]').click()
       await context.close()
     }
   } finally {

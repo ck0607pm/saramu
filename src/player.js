@@ -1,3 +1,4 @@
+import { HUB_SPAWN } from './map.js'
 import { POTIONS, STATS } from './skills.js'
 
 export const PLAYER_RADIUS = 6
@@ -8,10 +9,12 @@ export const xpNeeded = player => 30 + 15 * (player.level - 1)
 
 export function createPlayer() {
   return {
-    x: 48, y: 136, fx: 1, fy: 0, hp: 100, mana: 60, shield: 0, decoy: false,
+    x: HUB_SPAWN.x, y: HUB_SPAWN.y, fx: 1, fy: 0, hp: 100, mana: 60, shield: 0, decoy: false,
     level: 1, xp: 0, points: 0, stats: Object.fromEntries(Object.keys(STATS).map(key => [key, 0])),
-    spells: { bolt: 1 }, slots: ['bolt', null, null, null], passives: [null, null, null],
-    attackCooldown: 0, healCooldown: 0, hurt: 0, casting: 0, moving: false,
+    spells: { bolt: 1 }, slots: ['bolt', null, null, null],
+    passive: null, talent: null,
+    attackCooldown: 0, attackCooldownMax: 0, healCooldown: 0, healCooldownMax: 0,
+    hurt: 0, casting: 0, moving: false,
   }
 }
 
@@ -20,15 +23,27 @@ export function tickPlayer(player, dt) {
   for (const key of ['attackCooldown', 'healCooldown', 'hurt', 'casting']) {
     player[key] = player[key] > dt + 1e-9 ? player[key] - dt : 0
   }
+  if (!player.attackCooldown) player.attackCooldownMax = 0
+  if (!player.healCooldown) player.healCooldownMax = 0
 }
 
-export function earnXp(player, xp) {
+export function earnXp(player, xp, autoAllocate = null) {
   player.xp += xp
+  let gained = 0
+  const allocated = []
   while (player.xp >= xpNeeded(player)) {
     player.xp -= xpNeeded(player)
     player.level++
-    player.points++
+    gained++
+    if (autoAllocate?.enabled && autoAllocate.order.length > 0) {
+      const index = autoAllocate.index % autoAllocate.order.length
+      const stat = autoAllocate.order[index]
+      player.stats[stat]++
+      autoAllocate.index = (index + 1) % autoAllocate.order.length
+      allocated.push(stat)
+    } else player.points++
   }
+  return { gained, allocated }
 }
 
 export function allocatePoint(player, stat) {
@@ -44,7 +59,7 @@ export function grantDecoy(player) {
 }
 
 export function damagePlayer(player, damage) {
-  const amount = damage * (player.passives.includes('armor') ? .8 : 1)
+  const amount = damage
   const absorbed = Math.min(player.shield, amount)
   player.shield -= absorbed
   player.hp = Math.max(0, player.hp - (amount - absorbed))
